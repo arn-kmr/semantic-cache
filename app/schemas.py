@@ -11,6 +11,11 @@ class HealthResponse(BaseModel):
     redis: Literal["up", "down"]
 
 
+# exact_hit: answered from the cache. miss: the LLM was called.
+# unavailable: Redis was down, so the LLM was called without a cache.
+CacheStatus = Literal["exact_hit", "miss", "unavailable"]
+
+
 class ChatRequest(BaseModel):
     # Limits protect us: every input token costs money.
     prompt: str = Field(min_length=1, max_length=8_000)
@@ -18,6 +23,8 @@ class ChatRequest(BaseModel):
 
 
 class Usage(BaseModel):
+    """Tokens paid for by this request. Both are 0 on a cache hit."""
+
     input_tokens: int
     output_tokens: int
 
@@ -27,6 +34,8 @@ class ChatResponse(BaseModel):
     provider: str
     model: str
     stop_reason: str
+    cache_status: CacheStatus
     usage: Usage
     cost_usd: float
+    saved_usd: float
     latency_ms: float

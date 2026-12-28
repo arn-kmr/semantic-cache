@@ -20,6 +20,7 @@ def test_chat_reports_answer_tokens_cost_and_latency(client):
 def test_bad_requests_are_rejected_before_calling_the_llm(client, body):
     class MustNotBeCalled:
         name = "guard"
+        model = "mock"
 
         async def complete(self, prompt, system=None):
             raise AssertionError("the LLM was called")
@@ -32,6 +33,7 @@ def test_bad_requests_are_rejected_before_calling_the_llm(client, body):
 def test_provider_failure_becomes_a_clean_http_error(client):
     class BrokenProvider:
         name = "broken"
+        model = "mock"
 
         async def complete(self, prompt, system=None):
             raise ProviderError("The LLM took too long to answer", 504)

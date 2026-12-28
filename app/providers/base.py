@@ -25,6 +25,7 @@ class ProviderError(Exception):
 
 class LLMProvider(Protocol):
     name: str
+    model: str
 
     async def complete(self, prompt: str, system: str | None = None) -> LLMResult: ...
 

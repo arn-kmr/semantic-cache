@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6380/0"
     # Fail quickly: a slow cache is worse than no cache.
     redis_timeout_seconds: float = 1.0
+    # How long an answer may be reused. Longer saves more, but answers get older.
+    cache_ttl_seconds: PositiveInt = 3600
 
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"

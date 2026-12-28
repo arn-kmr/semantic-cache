@@ -143,4 +143,5 @@ semantic-cache/
 
 - [x] Patch 0: project setup, FastAPI, Redis
 - [x] Patch 1: LLM gateway with cost and latency tracking
-- [ ] Patch 2: L1 exact cache
+- [x] Patch 2: L1 exact cache
+- [ ] Patch 3: embeddings and similarity

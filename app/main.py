@@ -1,7 +1,6 @@
 """The FastAPI application: startup, shutdown and routes."""
 
 import logging
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -10,11 +9,12 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from app import gateway
+from app.cache.exact import ExactCache
 from app.config import get_settings
-from app.metrics.cost import calculate_cost
 from app.providers import create_provider
 from app.providers.base import LLMProvider, ProviderError
-from app.schemas import ChatRequest, ChatResponse, HealthResponse, Usage
+from app.schemas import ChatRequest, ChatResponse, HealthResponse
 
 logger = logging.getLogger("uvicorn.error")
 settings = get_settings()
@@ -50,6 +50,11 @@ def get_provider(request: Request) -> LLMProvider:
     return request.app.state.provider
 
 
+def get_cache(redis: Annotated[Redis, Depends(get_redis)]) -> ExactCache:
+    """Build the cache on top of the shared Redis client. This is cheap to create."""
+    return ExactCache(redis, settings.cache_ttl_seconds)
+
+
 @app.get("/health")
 async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
     """Report whether the API and Redis are working.
@@ -68,37 +73,12 @@ async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
 
 @app.post("/v1/chat")
 async def chat(
-    body: ChatRequest, provider: Annotated[LLMProvider, Depends(get_provider)]
+    body: ChatRequest,
+    provider: Annotated[LLMProvider, Depends(get_provider)],
+    cache: Annotated[ExactCache, Depends(get_cache)],
 ) -> ChatResponse:
-    """Send a prompt to the LLM and report what it cost and how long it took."""
-    # perf_counter only moves forward. time.time() can jump if the clock is adjusted.
-    started = time.perf_counter()
+    """Answer from the cache if possible, otherwise from the LLM."""
     try:
-        result = await provider.complete(body.prompt, body.system)
+        return await gateway.answer(body, provider, cache)
     except ProviderError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
-    latency_ms = (time.perf_counter() - started) * 1000
-
-    cost = calculate_cost(result.model, result.input_tokens, result.output_tokens)
-    # Log numbers only. Prompts can contain private information.
-    logger.info(
-        "llm_call provider=%s model=%s in=%d out=%d cost=$%.8f latency=%.0fms stop=%s",
-        provider.name,
-        result.model,
-        result.input_tokens,
-        result.output_tokens,
-        cost,
-        latency_ms,
-        result.stop_reason,
-    )
-    return ChatResponse(
-        answer=result.text,
-        provider=provider.name,
-        model=result.model,
-        stop_reason=result.stop_reason,
-        usage=Usage(
-            input_tokens=result.input_tokens, output_tokens=result.output_tokens
-        ),
-        cost_usd=cost,
-        latency_ms=round(latency_ms, 1),
-    )

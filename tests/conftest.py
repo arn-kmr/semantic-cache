@@ -9,11 +9,18 @@ os.environ["MOCK_LATENCY_SECONDS"] = "0"
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, get_redis
+from tests.fakes import FakeRedis
 
 
 @pytest.fixture
-def client():
+def fake_redis():
+    return FakeRedis()
+
+
+@pytest.fixture
+def client(fake_redis):
+    app.dependency_overrides[get_redis] = lambda: fake_redis
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

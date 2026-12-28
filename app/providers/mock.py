@@ -12,6 +12,7 @@ def estimate_tokens(text: str) -> int:
 
 class MockProvider:
     name = "mock"
+    model = "mock"
 
     def __init__(self, latency_seconds: float) -> None:
         self.latency_seconds = latency_seconds
@@ -22,7 +23,7 @@ class MockProvider:
         text = f"Mock answer to: {prompt}"
         return LLMResult(
             text=text,
-            model="mock",
+            model=self.model,
             input_tokens=estimate_tokens((system or "") + prompt),
             output_tokens=estimate_tokens(text),
             stop_reason="end_turn",
