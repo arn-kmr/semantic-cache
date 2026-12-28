@@ -1,5 +1,6 @@
 """The FastAPI application: startup, shutdown and routes."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,18 +13,38 @@ from redis.exceptions import RedisError
 from app import gateway
 from app.cache.exact import ExactCache
 from app.config import get_settings
+from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
 from app.providers import create_provider
 from app.providers.base import LLMProvider, ProviderError
-from app.schemas import ChatRequest, ChatResponse, HealthResponse
+from app.schemas import (
+    ChatRequest,
+    ChatResponse,
+    HealthResponse,
+    SimilarityRequest,
+    SimilarityResponse,
+)
 
 logger = logging.getLogger("uvicorn.error")
 settings = get_settings()
+
+
+async def load_embedder() -> Embedder | None:
+    """Load the model at startup, so the first user does not have to wait for it."""
+    try:
+        return await asyncio.to_thread(
+            Embedder, settings.embedding_model, settings.embedding_cache_dir
+        )
+    except Exception:
+        # Broad on purpose: whatever went wrong, chat still works without embeddings.
+        logger.exception("Could not load the embedding model, continuing without it")
+        return None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Code before `yield` runs at startup, code after it at shutdown."""
     app.state.provider = create_provider(settings)
+    app.state.embedder = await load_embedder()
     # One client for the whole app. It keeps a pool of reusable connections.
     # It connects on first use, so the API starts even when Redis is down.
     app.state.redis = Redis.from_url(
@@ -48,6 +69,14 @@ def get_redis(request: Request) -> Redis:
 def get_provider(request: Request) -> LLMProvider:
     """Give routes the LLM provider chosen at startup."""
     return request.app.state.provider
+
+
+def get_embedder(request: Request) -> Embedder:
+    if request.app.state.embedder is None:
+        raise HTTPException(
+            status_code=503, detail="The embedding model is not available"
+        )
+    return request.app.state.embedder
 
 
 def get_cache(redis: Annotated[Redis, Depends(get_redis)]) -> ExactCache:
@@ -82,3 +111,15 @@ async def chat(
         return await gateway.answer(body, provider, cache)
     except ProviderError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+
+@app.post("/v1/similarity")
+async def similarity(
+    body: SimilarityRequest, embedder: Annotated[Embedder, Depends(get_embedder)]
+) -> SimilarityResponse:
+    """Compare the meaning of two texts. For learning and debugging."""
+    try:
+        first, second = await embedder.embed([body.first, body.second])
+    except TextTooLong as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return SimilarityResponse(similarity=round(cosine_similarity(first, second), 4))

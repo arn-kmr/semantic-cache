@@ -11,6 +11,15 @@ class HealthResponse(BaseModel):
     redis: Literal["up", "down"]
 
 
+class SimilarityRequest(BaseModel):
+    first: str = Field(min_length=1, max_length=8_000)
+    second: str = Field(min_length=1, max_length=8_000)
+
+
+class SimilarityResponse(BaseModel):
+    similarity: float
+
+
 # exact_hit: answered from the cache. miss: the LLM was called.
 # unavailable: Redis was down, so the LLM was called without a cache.
 CacheStatus = Literal["exact_hit", "miss", "unavailable"]

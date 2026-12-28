@@ -9,6 +9,7 @@ os.environ["MOCK_LATENCY_SECONDS"] = "0"
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main
 from app.main import app, get_redis
 from tests.fakes import FakeRedis
 
@@ -19,7 +20,12 @@ def fake_redis():
 
 
 @pytest.fixture
-def client(fake_redis):
+def client(fake_redis, monkeypatch):
+    async def no_embedder():
+        return None
+
+    # Most tests do not need the real model, so skip loading it.
+    monkeypatch.setattr(main, "load_embedder", no_embedder)
     app.dependency_overrides[get_redis] = lambda: fake_redis
     with TestClient(app) as test_client:
         yield test_client

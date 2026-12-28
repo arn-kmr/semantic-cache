@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     # How long an answer may be reused. Longer saves more, but answers get older.
     cache_ttl_seconds: PositiveInt = 3600
 
+    # Runs locally. Changing the model makes all stored vectors useless.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_cache_dir: str = "models"
+
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"
     mock_latency_seconds: float = 0.8
