@@ -1,7 +1,5 @@
 """These tests use a fake Redis, so they run without Docker."""
 
-import pytest
-from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.main import app, get_redis
@@ -15,13 +13,6 @@ class FakeRedis:
         if not self.is_up:
             raise RedisConnectionError("Redis is down")
         return True
-
-
-@pytest.fixture
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def test_health_is_ok_when_redis_is_up(client):

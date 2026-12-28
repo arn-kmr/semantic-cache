@@ -142,4 +142,5 @@ semantic-cache/
 ## Status
 
 - [x] Patch 0: project setup, FastAPI, Redis
-- [ ] Patch 1: LLM gateway
+- [x] Patch 1: LLM gateway with cost and latency tracking
+- [ ] Patch 2: L1 exact cache

@@ -1,19 +1,37 @@
 """All settings live here. Values come from environment variables or a .env file."""
 
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     # REDIS_URL in the environment overrides redis_url, and so on.
     # extra="ignore" lets .env hold variables this class does not know about.
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # env_ignore_empty treats "ANTHROPIC_API_KEY=" as not set.
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", env_ignore_empty=True
+    )
 
     app_name: str = "Semantic Cache Gateway"
+
     redis_url: str = "redis://127.0.0.1:6380/0"
     # Fail quickly: a slow cache is worse than no cache.
     redis_timeout_seconds: float = 1.0
+
+    # The free mock is the default, so nobody spends money by accident.
+    llm_provider: Literal["mock", "claude"] = "mock"
+    mock_latency_seconds: float = 0.8
+
+    claude_model: str = "claude-haiku-5-5"
+    # SecretStr prints as ********** so the key cannot leak into logs.
+    anthropic_api_key: SecretStr | None = None
+    # The limit includes the model's hidden thinking, not only the visible answer.
+    llm_max_tokens: int = 4096
+    # Per attempt. The SDK retries up to 2 more times.
+    llm_timeout_seconds: float = 30.0
 
 
 @lru_cache
