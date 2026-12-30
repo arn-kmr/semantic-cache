@@ -1,8 +1,9 @@
 """The main flow: policy, exact cache, semantic cache with verification, then the LLM."""
 
+import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.cache.exact import CachedAnswer, CacheUnavailable, ExactCache, make_key
 from app.cache.policy import bypass_reason
@@ -10,7 +11,8 @@ from app.cache.scope import Generations, make_scope
 from app.cache.semantic import SemanticCache
 from app.embeddings.service import Vector
 from app.metrics.cost import calculate_cost
-from app.providers.base import LLMProvider, LLMResult
+from app.providers.base import LLMProvider, ProviderError
+from app.resilience import CircuitBreaker, CircuitOpen, SingleFlight
 from app.schemas import CacheStatus, ChatRequest, ChatResponse, Usage
 
 logger = logging.getLogger("uvicorn.error")
@@ -31,58 +33,106 @@ class Lookup:
 
 
 @dataclass
+class Outcome:
+    lookup: Lookup
+    answer: CachedAnswer
+
+
+@dataclass
 class Gateway:
     provider: LLMProvider
     exact: ExactCache
     semantic: SemanticCache | None
     generations: Generations
+    # These two remember things between requests, so the whole app shares one of each.
+    flights: SingleFlight[Outcome]
+    breaker: CircuitBreaker
+    llm_deadline_seconds: float
 
     async def answer(self, request: ChatRequest, tenant: str) -> ChatResponse:
         # perf_counter only moves forward. time.time() can jump if the clock is adjusted.
         started = time.perf_counter()
-        lookup = await self._look_up(request, tenant)
+
+        reason = bypass_reason(request.prompt) if request.use_cache else "client"
+        if reason:
+            lookup = Lookup(status="bypass", bypass_reason=reason)
+            return self._respond(started, lookup, await self._ask_llm(request))
+
+        # L1: the same text. Cheapest and safest, so it goes first.
+        lookup = await self._look_up_exact(request, tenant)
         if lookup.cached:
             return self._respond(started, lookup, lookup.cached)
 
-        result = await self.provider.complete(request.prompt, request.system)
-        fresh = CachedAnswer(
+        # Everything after this is expensive. If the same question is already being
+        # answered for somebody else, wait for that answer.
+        key = make_key(request.prompt, lookup.scope)
+        outcome, joined = await self.flights.run(
+            key, lambda: self._resolve(request, lookup)
+        )
+        lookup = outcome.lookup
+        if joined and not lookup.cached:
+            # The first caller paid for the LLM call. This one did not.
+            lookup = replace(lookup, status="coalesced", cached=outcome.answer)
+        return self._respond(started, lookup, outcome.answer)
+
+    async def _resolve(self, request: ChatRequest, lookup: Lookup) -> Outcome:
+        """L2 and L3, then the LLM. Runs once, even if many callers wait for it."""
+        if self.semantic and lookup.status != "unavailable":
+            await self._look_up_semantic(self.semantic, request.prompt, lookup)
+        if lookup.cached:
+            return Outcome(lookup, lookup.cached)
+
+        fresh = await self._ask_llm(request)
+        # After a failed read the write would only wait for another timeout.
+        if lookup.status == "miss" and is_cacheable(fresh):
+            await self._save(request, lookup, fresh)
+        return Outcome(lookup, fresh)
+
+    async def _ask_llm(self, request: ChatRequest) -> CachedAnswer:
+        try:
+            # A limit for everything together, including the retries inside the SDK.
+            async with asyncio.timeout(self.llm_deadline_seconds):
+                result = await self.provider.complete(request.prompt, request.system)
+        except TimeoutError as error:
+            raise ProviderError("The LLM took too long to answer", 504) from error
+        return CachedAnswer(
             text=result.text,
             model=result.model,
             stop_reason=result.stop_reason,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
         )
-        # Only save after a normal miss. After a bypass we must not, and after a failed
-        # read the write would only wait for another timeout.
-        if lookup.status == "miss" and is_cacheable(result):
-            await self._save(request, lookup, fresh)
-        return self._respond(started, lookup, fresh)
 
-    async def _look_up(self, request: ChatRequest, tenant: str) -> Lookup:
-        reason = bypass_reason(request.prompt) if request.use_cache else "client"
-        if reason:
-            return Lookup(status="bypass", bypass_reason=reason)
+    async def _look_up_exact(self, request: ChatRequest, tenant: str) -> Lookup:
+        def scope(generation: str) -> str:
+            model = self.provider.model
+            return make_scope(tenant, request.topic, model, request.system, generation)
 
         lookup = Lookup()
         try:
-            # Read the generation before calling the LLM. If the cache is invalidated while
-            # the LLM is working, the answer is saved under the old generation and never used.
-            generation = await self.generations.current(tenant, request.topic)
-            lookup.scope = make_scope(
-                tenant, request.topic, self.provider.model, request.system, generation
-            )
-
-            # L1: the same text. Cheapest and safest, so it goes first.
-            lookup.cached = await self.exact.get(make_key(request.prompt, lookup.scope))
-            if lookup.cached:
-                lookup.status = "exact_hit"
-            elif self.semantic:
-                await self._look_up_semantic(self.semantic, request.prompt, lookup)
-        except CacheUnavailable as error:
-            # Fail open: a broken cache must not stop users from getting an answer.
-            logger.warning("Cache read failed, calling the LLM: %s", error)
-            lookup.status = "unavailable"
+            with self.breaker.guard(CacheUnavailable):
+                # Read the generation before calling the LLM. If the cache is invalidated
+                # while the LLM is working, the answer is saved under the old generation
+                # and never used.
+                lookup.scope = scope(
+                    await self.generations.current(tenant, request.topic)
+                )
+                lookup.cached = await self.exact.get(
+                    make_key(request.prompt, lookup.scope)
+                )
+        except (CacheUnavailable, CircuitOpen) as error:
+            self._cache_failed(lookup, error)
+            # Still needed, to recognise the same question at the same time.
+            lookup.scope = scope("unavailable")
+        if lookup.cached:
+            lookup.status = "exact_hit"
         return lookup
+
+    def _cache_failed(self, lookup: Lookup, error: Exception) -> None:
+        # Fail open: a broken cache must not stop users from getting an answer.
+        lookup.status = "unavailable"
+        if not isinstance(error, CircuitOpen):  # the breaker reports the pause itself
+            logger.warning("Cache read failed, calling the LLM: %s", error)
 
     async def _look_up_semantic(
         self, semantic: SemanticCache, prompt: str, lookup: Lookup
@@ -91,7 +141,12 @@ class Gateway:
         lookup.vector = await semantic.embed(prompt)
         if lookup.vector is None:
             return
-        match = await semantic.find_closest(lookup.vector, lookup.scope)
+        try:
+            with self.breaker.guard(CacheUnavailable):
+                match = await semantic.find_closest(lookup.vector, lookup.scope)
+        except (CacheUnavailable, CircuitOpen) as error:
+            self._cache_failed(lookup, error)
+            return
         if match is None:
             return
         lookup.similarity = match.similarity
@@ -108,12 +163,13 @@ class Gateway:
         self, request: ChatRequest, lookup: Lookup, answer: CachedAnswer
     ) -> None:
         try:
-            await self.exact.set(make_key(request.prompt, lookup.scope), answer)
-            if self.semantic and lookup.vector is not None:
-                await self.semantic.store(
-                    lookup.vector, lookup.scope, request.prompt, answer
-                )
-        except CacheUnavailable as error:
+            with self.breaker.guard(CacheUnavailable):
+                await self.exact.set(make_key(request.prompt, lookup.scope), answer)
+                if self.semantic and lookup.vector is not None:
+                    await self.semantic.store(
+                        lookup.vector, lookup.scope, request.prompt, answer
+                    )
+        except (CacheUnavailable, CircuitOpen) as error:
             logger.warning("Cache write failed: %s", error)
 
     def _respond(
@@ -144,9 +200,9 @@ class Gateway:
         return response
 
 
-def is_cacheable(result: LLMResult) -> bool:
+def is_cacheable(answer: CachedAnswer) -> bool:
     """Only complete answers. Never repeat a cut-off or refused answer to everyone."""
-    return result.stop_reason == "end_turn" and bool(result.text.strip())
+    return answer.stop_reason == "end_turn" and bool(answer.text.strip())
 
 
 def rounded(value: float | None) -> float | None:

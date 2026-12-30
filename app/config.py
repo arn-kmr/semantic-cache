@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6380/0"
     # Fail quickly: a slow cache is worse than no cache.
     redis_timeout_seconds: float = 1.0
+    # After this many failures in a row, do not use Redis for a while.
+    redis_max_failures: PositiveInt = 3
+    redis_pause_seconds: float = 10.0
     # How long an answer may be reused. Longer saves more, but answers get older.
     cache_ttl_seconds: PositiveInt = 3600
 
@@ -54,6 +57,8 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 4096
     # Per attempt. The SDK retries up to 2 more times.
     llm_timeout_seconds: float = 30.0
+    # For everything together, retries included. After this the user gets an error.
+    llm_deadline_seconds: float = 60.0
 
 
 @lru_cache

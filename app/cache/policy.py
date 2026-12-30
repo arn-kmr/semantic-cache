@@ -12,7 +12,7 @@ RULES = {
     "safety": r"\bsuicid\w*|\bself[- ]harm|\b(?:kill|hurt|harm)(?:ing)? myself\b|\bend my life\b"
     r"|\boverdos\w*",
     # Data that identifies a person: email, long numbers (phone, card), order numbers.
-    "personal": r"[\w.+-]+@[\w-]+\.\w+|(?:\d[ -]?){9,}"
+    "personal": r"[\w.+-]+@[\w-]+\.\w+|(?<![a-z0-9])(?:\d[ -]?){8,}\d(?![a-z0-9])"
     r"|\b(?:order|invoice|ticket|account|booking)\s*(?:number|no\.?|id)?\s*[:#]?\s*"
     r"(?=[a-z-]*\d)[a-z0-9-]{4,}"
     # Questions about the state of one person. "How do I cancel my order?" is general,

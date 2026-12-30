@@ -149,4 +149,5 @@ semantic-cache/
 - [x] Patch 5: evaluation and threshold tuning (0.90 -> 0.975)
 - [x] Patch 6: L3 verifier
 - [x] Patch 7: scoping, policy and invalidation
-- [ ] Patch 8: single-flight, timeouts, fail-open
+- [x] Patch 8: single-flight, circuit breaker, deadline
+- [ ] Patch 9: Prometheus and Grafana

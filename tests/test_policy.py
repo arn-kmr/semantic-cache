@@ -10,6 +10,7 @@ from evaluation.datasets import load_hard_pairs
         ("Send the invoice to priya@example.com", "personal"),
         ("Call me on +91 98765 43210", "personal"),
         ("Why is order #48213 late?", "personal"),
+        ("Who called me from +96176434603?", "personal"),
         ("Where is my order?", "personal"),
         ("What\u2019s my balance?", "personal"),
         ("I am 45 years old and have diabetes, what should I eat?", "personal"),
@@ -37,6 +38,7 @@ def test_these_skip_the_cache(prompt, reason):
         "How do you write a song?",
         "What happened between 2018-2022?",
         "What does HTTP 404 mean?",
+        "What is in commit 1d123456789abc?",  # an ID, not a phone number
     ],
 )
 def test_general_questions_may_use_the_cache(prompt):

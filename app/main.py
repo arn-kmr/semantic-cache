@@ -21,6 +21,7 @@ from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
 from app.gateway import Gateway
 from app.providers import create_provider
 from app.providers.base import LLMProvider, ProviderError
+from app.resilience import CircuitBreaker, SingleFlight
 from app.schemas import (
     TOPIC_PATTERN,
     ChatRequest,
@@ -74,6 +75,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         decode_responses=True,
         socket_timeout=settings.redis_timeout_seconds,
         socket_connect_timeout=settings.redis_timeout_seconds,
+    )
+    app.state.flights = SingleFlight()
+    app.state.breaker = CircuitBreaker(
+        "Redis", settings.redis_max_failures, settings.redis_pause_seconds
     )
     yield
     await app.state.redis.aclose()
@@ -148,12 +153,21 @@ def get_generations(redis: Annotated[Redis, Depends(get_redis)]) -> Generations:
 
 
 def get_gateway(
+    request: Request,
     provider: Annotated[LLMProvider, Depends(get_provider)],
     exact: Annotated[ExactCache, Depends(get_cache)],
     semantic: Annotated[SemanticCache | None, Depends(get_semantic_cache)],
     generations: Annotated[Generations, Depends(get_generations)],
 ) -> Gateway:
-    return Gateway(provider, exact, semantic, generations)
+    return Gateway(
+        provider,
+        exact,
+        semantic,
+        generations,
+        request.app.state.flights,
+        request.app.state.breaker,
+        settings.llm_deadline_seconds,
+    )
 
 
 @app.get("/health")

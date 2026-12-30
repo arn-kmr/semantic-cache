@@ -23,8 +23,11 @@ class SimilarityResponse(BaseModel):
 # exact_hit: the same text was asked before. semantic_hit: a similar question was.
 # miss: the LLM was called.
 # unavailable: Redis was down, so the LLM was called without a cache.
+# coalesced: the same question was being answered at that moment, so we shared the answer.
 # bypass: this question must not use the cache, see bypass_reason.
-CacheStatus = Literal["exact_hit", "semantic_hit", "miss", "unavailable", "bypass"]
+CacheStatus = Literal[
+    "exact_hit", "semantic_hit", "miss", "unavailable", "bypass", "coalesced"
+]
 
 
 TOPIC_PATTERN = r"^[a-z0-9_-]{1,64}$"

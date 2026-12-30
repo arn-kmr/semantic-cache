@@ -17,6 +17,7 @@ from app.cache.semantic import SemanticCache
 from app.config import get_settings
 from app.embeddings.service import TextTooLong
 from app.gateway import Gateway
+from app.resilience import CircuitBreaker, SingleFlight
 from app.schemas import ChatRequest
 from tests.fakes import CountingProvider
 
@@ -63,7 +64,13 @@ class Setup:
             redis, FakeEmbedder(), ttl, 0.90, verifier, 0.5, namespace
         )
         self.gateway = Gateway(
-            self.llm, ExactCache(redis, ttl), self.semantic, Generations(redis)
+            self.llm,
+            ExactCache(redis, ttl),
+            self.semantic,
+            Generations(redis),
+            SingleFlight(),
+            CircuitBreaker("Redis", max_failures=3, pause_seconds=10),
+            llm_deadline_seconds=5,
         )
         # A unique tenant keeps the exact cache of each test separate too.
         self.tenant = namespace
@@ -220,13 +227,24 @@ def test_incomplete_answers_are_not_stored():
 
 def test_many_first_requests_can_create_the_index_together():
     async def check(s):
-        answers = await asyncio.gather(*[s.ask("reset password") for _ in range(10)])
-        assert {a.cache_status for a in answers} <= {
-            "miss",
-            "exact_hit",
-            "semantic_hit",
-        }
-        assert (await s.ask("forgot password")).cache_status == "semantic_hit"
+        # Different topics, so these are 10 separate questions that all find no index.
+        answers = await asyncio.gather(
+            *[s.ask("reset password", topic=f"t{i}") for i in range(10)]
+        )
+        assert {a.cache_status for a in answers} == {"miss"}
+        assert (
+            await s.ask("forgot password", topic="t3")
+        ).cache_status == "semantic_hit"
+
+    run(check)
+
+
+def test_waiting_callers_share_a_semantic_hit():
+    async def check(s):
+        await s.ask("reset password")
+        answers = await asyncio.gather(*[s.ask("forgot password") for _ in range(10)])
+        assert {a.cache_status for a in answers} == {"semantic_hit"}
+        assert s.llm.calls == 1
 
     run(check)
 
