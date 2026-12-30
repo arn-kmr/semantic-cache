@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import PositiveInt, SecretStr
+from pydantic import Field, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # Runs locally. Changing the model makes all stored vectors useless.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_cache_dir: str = "models"
+
+    semantic_cache_enabled: bool = True
+    # Provisional: picked by hand. Patch 5 replaces it with a value based on data.
+    semantic_threshold: float = Field(default=0.90, ge=0, le=1)
 
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"

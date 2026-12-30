@@ -20,9 +20,10 @@ class SimilarityResponse(BaseModel):
     similarity: float
 
 
-# exact_hit: answered from the cache. miss: the LLM was called.
+# exact_hit: the same text was asked before. semantic_hit: a similar question was.
+# miss: the LLM was called.
 # unavailable: Redis was down, so the LLM was called without a cache.
-CacheStatus = Literal["exact_hit", "miss", "unavailable"]
+CacheStatus = Literal["exact_hit", "semantic_hit", "miss", "unavailable"]
 
 
 class ChatRequest(BaseModel):
@@ -44,6 +45,8 @@ class ChatResponse(BaseModel):
     model: str
     stop_reason: str
     cache_status: CacheStatus
+    # Score of the closest stored question, also on a miss. None if there was none.
+    similarity: float | None
     usage: Usage
     cost_usd: float
     saved_usd: float

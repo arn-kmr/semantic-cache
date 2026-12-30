@@ -12,6 +12,7 @@ from redis.exceptions import RedisError
 
 from app import gateway
 from app.cache.exact import ExactCache
+from app.cache.semantic import SemanticCache
 from app.config import get_settings
 from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
 from app.providers import create_provider
@@ -84,6 +85,18 @@ def get_cache(redis: Annotated[Redis, Depends(get_redis)]) -> ExactCache:
     return ExactCache(redis, settings.cache_ttl_seconds)
 
 
+def get_semantic_cache(
+    request: Request, redis: Annotated[Redis, Depends(get_redis)]
+) -> SemanticCache | None:
+    """None when it is switched off or the embedding model could not be loaded."""
+    embedder = request.app.state.embedder
+    if embedder is None or not settings.semantic_cache_enabled:
+        return None
+    return SemanticCache(
+        redis, embedder, settings.cache_ttl_seconds, settings.semantic_threshold
+    )
+
+
 @app.get("/health")
 async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
     """Report whether the API and Redis are working.
@@ -104,11 +117,12 @@ async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
 async def chat(
     body: ChatRequest,
     provider: Annotated[LLMProvider, Depends(get_provider)],
-    cache: Annotated[ExactCache, Depends(get_cache)],
+    exact: Annotated[ExactCache, Depends(get_cache)],
+    semantic: Annotated[SemanticCache | None, Depends(get_semantic_cache)],
 ) -> ChatResponse:
-    """Answer from the cache if possible, otherwise from the LLM."""
+    """Answer from a cache if possible, otherwise from the LLM."""
     try:
-        return await gateway.answer(body, provider, cache)
+        return await gateway.answer(body, provider, exact, semantic)
     except ProviderError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
