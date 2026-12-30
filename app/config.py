@@ -28,8 +28,9 @@ class Settings(BaseSettings):
     embedding_cache_dir: str = "models"
 
     semantic_cache_enabled: bool = True
-    # Provisional: picked by hand. Patch 5 replaces it with a value based on data.
-    semantic_threshold: float = Field(default=0.90, ge=0, le=1)
+    # Chosen from data for the default embedding model: see evaluation/threshold.py.
+    # Another model needs its own value, because every model scores differently.
+    semantic_threshold: float = Field(default=0.975, ge=0, le=1)
 
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"

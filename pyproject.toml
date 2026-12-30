@@ -17,3 +17,7 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+eval = [
+    "matplotlib>=3.11.2",
+    "pyarrow>=27.0.0",
+]
