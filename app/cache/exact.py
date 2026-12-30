@@ -70,9 +70,12 @@ class ExactCache:
             logger.warning("Ignoring an unreadable cache entry: %s", key)
             return None
 
-    async def set(self, key: str, answer: CachedAnswer) -> None:
+    async def set(
+        self, key: str, answer: CachedAnswer, ttl_ms: int | None = None
+    ) -> None:
         try:
-            # ex= saves the value and its expiry in one step, so no entry can live forever.
-            await self.redis.set(key, answer.model_dump_json(), ex=self.ttl_seconds)
+            # px= saves the value and its expiry in one step, so no entry can live forever.
+            ttl_ms = ttl_ms or self.ttl_seconds * 1000
+            await self.redis.set(key, answer.model_dump_json(), px=ttl_ms)
         except (RedisError, OSError) as error:
             raise CacheUnavailable(f"{type(error).__name__}: {error}") from error

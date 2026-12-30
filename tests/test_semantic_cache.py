@@ -184,7 +184,29 @@ def test_invalidation_also_reaches_the_semantic_cache():
     run(check)
 
 
-def test_semantic_hits_are_not_stored_again():
+def test_repeated_rewording_becomes_an_exact_hit():
+    async def check(s):
+        first = await s.ask("reset password")
+        assert (await s.ask("forgot password")).cache_status == "semantic_hit"
+        again = await s.ask("forgot password")
+        assert (again.cache_status, again.answer) == ("exact_hit", first.answer)
+
+    run(check)
+
+
+def test_remembered_wording_does_not_outlive_the_original():
+    async def check(s):
+        await s.ask("reset password")
+        await asyncio.sleep(1.2)
+        assert (await s.ask("forgot password")).cache_status == "semantic_hit"
+        assert (await s.ask("forgot password")).cache_status == "exact_hit"
+        await asyncio.sleep(1)  # the copy is only 1 s old, but the original has expired
+        assert (await s.ask("forgot password")).cache_status == "miss"
+
+    run(check, ttl=2)
+
+
+def test_semantic_hits_are_not_added_to_the_semantic_cache():
     """ "delete account" is close to "forgot password" (0.97) but not to "reset password"."""
 
     async def check(s):
@@ -243,7 +265,8 @@ def test_waiting_callers_share_a_semantic_hit():
     async def check(s):
         await s.ask("reset password")
         answers = await asyncio.gather(*[s.ask("forgot password") for _ in range(10)])
-        assert {a.cache_status for a in answers} == {"semantic_hit"}
+        # Whoever arrives a moment later already finds the wording in L1.
+        assert {a.cache_status for a in answers} <= {"semantic_hit", "exact_hit"}
         assert s.llm.calls == 1
 
     run(check)

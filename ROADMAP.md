@@ -55,7 +55,7 @@ If Redis or the embedding model fails, the request goes straight to the LLM (fai
 | LLM | Provider interface: mock + Claude Haiku 5.5 | Mock makes development and tests free |
 | Metrics | Prometheus + Grafana | Common production monitoring stack |
 | Evaluation data | Quora Question Pairs, PAWS, own hard cases | Labelled same/different question pairs |
-| Load test | Locust | Python-based traffic simulation |
+| Load test | Own asyncio script | Sends the same questions to every version and checks if answers are right |
 | Quality | pytest, ruff, GitHub Actions | Tests and CI |
 
 Left out on purpose: LangChain (hides what you need to explain), Kubernetes, a separate vector database.
@@ -125,7 +125,7 @@ semantic-cache/
     embeddings/      embedding service
     metrics/         cost and Prometheus metrics
   evaluation/        datasets, threshold tuning, results
-  loadtest/          Locust traffic
+  loadtest/          traffic, comparison and results
   tests/
   monitoring/        Prometheus and Grafana config
   docker-compose.yml
@@ -151,4 +151,5 @@ semantic-cache/
 - [x] Patch 7: scoping, policy and invalidation
 - [x] Patch 8: single-flight, circuit breaker, deadline
 - [x] Patch 9: Prometheus and Grafana
-- [ ] Patch 10: load test and comparison
+- [x] Patch 10: load test and comparison
+- [ ] Patch 11: CI, README and demo page

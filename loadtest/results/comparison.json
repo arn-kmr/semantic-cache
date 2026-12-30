@@ -1,0 +1,340 @@
+{
+ "setup": {
+  "requests": 1500,
+  "users": 40,
+  "zipf_exponent": 1.0,
+  "llm_seconds": 0.8
+ },
+ "traffic": {
+  "repeated": {
+   "requests": 1500,
+   "different_texts": 479,
+   "different_meanings": 453,
+   "share_of_top_10_meanings": 0.3933333333333333,
+   "best_possible_hit_rate": 0.698
+  },
+  "own_words": {
+   "requests": 1500,
+   "different_texts": 549,
+   "different_meanings": 340,
+   "share_of_top_10_meanings": 0.42533333333333334,
+   "best_possible_hit_rate": 0.7733333333333333
+  }
+ },
+ "versions": {
+  "repeated": {
+   "No cache": {
+    "status": {
+     "bypass": 1500
+    },
+    "hit_rate": 0.0,
+    "llm_calls": 1500,
+    "llm_calls_avoided": 0.0,
+    "cost_usd": 0.0179796,
+    "latency_ms": {
+     "mean": 838.084392998678,
+     "p50": 832.4142499477603,
+     "p95": 883.9967750245705,
+     "p99": 915.569461992709
+    },
+    "wrong_answers": 0,
+    "wrong_share": 0.0,
+    "requests_per_second": 46.9372794626849,
+    "wrong_examples": []
+   },
+   "Exact cache": {
+    "status": {
+     "miss": 477,
+     "coalesced": 49,
+     "exact_hit": 966,
+     "bypass": 8
+    },
+    "hit_rate": 0.644,
+    "llm_calls": 485,
+    "llm_calls_avoided": 0.6766666666666667,
+    "cost_usd": 0.005419,
+    "latency_ms": {
+     "mean": 297.98277813149616,
+     "p50": 25.756250019185245,
+     "p95": 850.9474500082433,
+     "p99": 932.6381319668144
+    },
+    "wrong_answers": 0,
+    "wrong_share": 0.0,
+    "requests_per_second": 129.3986426685426,
+    "wrong_examples": []
+   },
+   "Exact + semantic": {
+    "status": {
+     "miss": 473,
+     "coalesced": 53,
+     "exact_hit": 962,
+     "bypass": 8,
+     "semantic_hit": 4
+    },
+    "hit_rate": 0.644,
+    "llm_calls": 481,
+    "llm_calls_avoided": 0.6793333333333333,
+    "cost_usd": 0.0053774,
+    "latency_ms": {
+     "mean": 313.01068453319994,
+     "p50": 27.237350004725158,
+     "p95": 942.2641800018026,
+     "p99": 1073.087788943667
+    },
+    "wrong_answers": 1,
+    "wrong_share": 0.0006666666666666666,
+    "requests_per_second": 123.36320162038298,
+    "wrong_examples": [
+     {
+      "asked": "What are some of the best ways to prevent deforestation?",
+      "answered": "What are the best ways to prevent deforestation?"
+     }
+    ]
+   },
+   "Exact + semantic + verifier": {
+    "status": {
+     "miss": 470,
+     "coalesced": 55,
+     "exact_hit": 960,
+     "bypass": 8,
+     "semantic_hit": 7
+    },
+    "hit_rate": 0.6446666666666667,
+    "llm_calls": 478,
+    "llm_calls_avoided": 0.6813333333333333,
+    "cost_usd": 0.0053594,
+    "latency_ms": {
+     "mean": 310.8975970642641,
+     "p50": 30.4442000342533,
+     "p95": 906.4612500660586,
+     "p99": 1081.1210909858346
+    },
+    "wrong_answers": 3,
+    "wrong_share": 0.002,
+    "requests_per_second": 123.17455716960163,
+    "wrong_examples": [
+     {
+      "asked": "Do you judge a book by its cover?",
+      "answered": "Can we judge a book by it's cover?"
+     },
+     {
+      "asked": "What are some of the best ways to prevent deforestation?",
+      "answered": "What are the best ways to prevent deforestation?"
+     },
+     {
+      "asked": "What is a Marketing Coordinator?",
+      "answered": "What does a marketing coordinator do?"
+     }
+    ]
+   }
+  },
+  "own_words": {
+   "No cache": {
+    "status": {
+     "bypass": 1500
+    },
+    "hit_rate": 0.0,
+    "llm_calls": 1500,
+    "llm_calls_avoided": 0.0,
+    "cost_usd": 0.0142932,
+    "latency_ms": {
+     "mean": 837.4525179319704,
+     "p50": 834.1103499988094,
+     "p95": 881.306740018772,
+     "p99": 895.3770570491906
+    },
+    "wrong_answers": 0,
+    "wrong_share": 0.0,
+    "requests_per_second": 46.93806451652724,
+    "wrong_examples": []
+   },
+   "Exact cache": {
+    "status": {
+     "miss": 540,
+     "coalesced": 40,
+     "exact_hit": 909,
+     "bypass": 11
+    },
+    "hit_rate": 0.606,
+    "llm_calls": 551,
+    "llm_calls_avoided": 0.6326666666666667,
+    "cost_usd": 0.005512,
+    "latency_ms": {
+     "mean": 331.71816686470993,
+     "p50": 28.943050012458116,
+     "p95": 876.7152050044388,
+     "p99": 933.7745000317227
+    },
+    "wrong_answers": 0,
+    "wrong_share": 0.0,
+    "requests_per_second": 116.5510176239411,
+    "wrong_examples": []
+   },
+   "Exact + semantic": {
+    "status": {
+     "miss": 525,
+     "coalesced": 44,
+     "exact_hit": 905,
+     "bypass": 11,
+     "semantic_hit": 15
+    },
+    "hit_rate": 0.6133333333333333,
+    "llm_calls": 536,
+    "llm_calls_avoided": 0.6426666666666667,
+    "cost_usd": 0.0053818,
+    "latency_ms": {
+     "mean": 337.0367047993156,
+     "p50": 27.119649981614202,
+     "p95": 926.2549250270239,
+     "p99": 1084.2741860169917
+    },
+    "wrong_answers": 3,
+    "wrong_share": 0.002,
+    "requests_per_second": 114.59733259165766,
+    "wrong_examples": [
+     {
+      "asked": "What are some good mechanical engineering seminar topics?",
+      "answered": "What are some good seminar topics for mechanical engineering?"
+     },
+     {
+      "asked": "What is the worst advice you've ever been given?",
+      "answered": "What is the worst advice you have ever given?"
+     },
+     {
+      "asked": "What's the best programming language to learn in 2016?",
+      "answered": "What is the best programming language to learn in 2016? And Why?"
+     }
+    ]
+   },
+   "Exact + semantic + verifier": {
+    "status": {
+     "miss": 501,
+     "coalesced": 40,
+     "exact_hit": 909,
+     "semantic_hit": 39,
+     "bypass": 11
+    },
+    "hit_rate": 0.632,
+    "llm_calls": 512,
+    "llm_calls_avoided": 0.6586666666666667,
+    "cost_usd": 0.0051802,
+    "latency_ms": {
+     "mean": 337.0909812010359,
+     "p50": 37.002950033638626,
+     "p95": 970.837274956284,
+     "p99": 1142.3769010300748
+    },
+    "wrong_answers": 5,
+    "wrong_share": 0.0033333333333333335,
+    "requests_per_second": 114.35220497445451,
+    "wrong_examples": [
+     {
+      "asked": "How can I be successful in my life?",
+      "answered": "How do I get success in life?"
+     },
+     {
+      "asked": "What are some good mechanical engineering seminar topics?",
+      "answered": "What are some good seminar topics for mechanical engineering?"
+     },
+     {
+      "asked": "What is the worst advice you've ever been given?",
+      "answered": "What is the worst advice you have ever given?"
+     },
+     {
+      "asked": "Which one is better Nikon or Canon?",
+      "answered": "Is Nikon better than Canon?"
+     }
+    ]
+   }
+  }
+ },
+ "own_words_other_popularity": {
+  "0.7": {
+   "requests": 1500,
+   "different_texts": 734,
+   "different_meanings": 449,
+   "share_of_top_10_meanings": 0.21,
+   "best_possible_hit_rate": 0.7006666666666667,
+   "status": {
+    "bypass": 25,
+    "miss": 660,
+    "coalesced": 24,
+    "exact_hit": 734,
+    "semantic_hit": 57
+   },
+   "hit_rate": 0.5273333333333333,
+   "llm_calls": 685,
+   "llm_calls_avoided": 0.5433333333333333,
+   "cost_usd": 0.0069968,
+   "latency_ms": {
+    "mean": 423.0602418696508,
+    "p50": 97.3066000151448,
+    "p95": 942.9216199729126,
+    "p99": 1047.1188239450566
+   },
+   "wrong_answers": 6,
+   "wrong_share": 0.004,
+   "requests_per_second": 92.3550951946343
+  },
+  "1.3": {
+   "requests": 1500,
+   "different_texts": 327,
+   "different_meanings": 207,
+   "share_of_top_10_meanings": 0.6686666666666666,
+   "best_possible_hit_rate": 0.862,
+   "status": {
+    "miss": 296,
+    "coalesced": 47,
+    "exact_hit": 1124,
+    "semantic_hit": 23,
+    "bypass": 10
+   },
+   "hit_rate": 0.7646666666666667,
+   "llm_calls": 306,
+   "llm_calls_avoided": 0.796,
+   "cost_usd": 0.0031926,
+   "latency_ms": {
+    "mean": 224.5750745999782,
+    "p50": 42.94524999568239,
+    "p95": 894.7107099869754,
+    "p99": 995.204094001092
+   },
+   "wrong_answers": 0,
+   "wrong_share": 0.0,
+   "requests_per_second": 167.64299150942944
+  }
+ },
+ "capacity": {
+  "exact_hit, 1 users": {
+   "requests_per_second": 223.75666921935493,
+   "p50_ms": 4.209050035569817,
+   "p95_ms": 6.020895089022815
+  },
+  "exact_hit, 8 users": {
+   "requests_per_second": 442.86711579920706,
+   "p50_ms": 15.25534997927025,
+   "p95_ms": 33.35254996200091
+  },
+  "exact_hit, 32 users": {
+   "requests_per_second": 564.3311558336957,
+   "p50_ms": 55.101499950978905,
+   "p95_ms": 70.76502504642121
+  },
+  "semantic_hit, 1 users": {
+   "requests_per_second": 20.33422553109244,
+   "p50_ms": 46.34419997455552,
+   "p95_ms": 63.58970994479023
+  },
+  "semantic_hit, 8 users": {
+   "requests_per_second": 39.75920447512403,
+   "p50_ms": 198.27704998897389,
+   "p95_ms": 244.01423999806863
+  },
+  "semantic_hit, 32 users": {
+   "requests_per_second": 39.84874584970644,
+   "p50_ms": 784.7427999950014,
+   "p95_ms": 1068.3507949172053
+  }
+ }
+}

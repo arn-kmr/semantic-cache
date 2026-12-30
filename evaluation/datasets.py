@@ -45,14 +45,22 @@ def split_without_overlap(
     return tune, test[:test_size]
 
 
+QUORA_REVISION = "bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c"
+
+
+def _load_quora_file(file: str) -> list[Pair]:
+    rows = _download("nyu-mll/glue", f"qqp/{file}", QUORA_REVISION)
+    return [Pair(r["question1"], r["question2"], r["label"] == 1) for r in rows]
+
+
 def load_quora(tune_size: int, test_size: int) -> tuple[list[Pair], list[Pair]]:
-    rows = _download(
-        "nyu-mll/glue",
-        "qqp/validation-00000-of-00001.parquet",
-        "bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c",
-    )
-    pairs = [Pair(r["question1"], r["question2"], r["label"] == 1) for r in rows]
+    pairs = _load_quora_file("validation-00000-of-00001.parquet")
     return split_without_overlap(pairs, tune_size, test_size)
+
+
+def load_quora_large() -> list[Pair]:
+    """364,000 other pairs. Here many questions appear in 5 or more wordings."""
+    return _load_quora_file("train-00000-of-00001.parquet")
 
 
 def load_paws(size: int) -> list[Pair]:

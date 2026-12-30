@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from app.cache.exact import CachedAnswer, CacheUnavailable, ExactCache, make_key
 from app.cache.policy import bypass_reason
 from app.cache.scope import Generations, make_scope
-from app.cache.semantic import SemanticCache
+from app.cache.semantic import Match, SemanticCache
 from app.embeddings.service import Vector
 from app.metrics import prometheus as metrics
 from app.metrics.cost import calculate_cost
@@ -89,7 +89,7 @@ class Gateway:
     async def _resolve(self, request: ChatRequest, lookup: Lookup) -> Outcome:
         """L2 and L3, then the LLM. Runs once, even if many callers wait for it."""
         if self.semantic and lookup.status != "unavailable":
-            await self._look_up_semantic(self.semantic, request.prompt, lookup)
+            await self._look_up_semantic(self.semantic, request, lookup)
         if lookup.cached:
             return Outcome(lookup, lookup.cached)
 
@@ -158,11 +158,11 @@ class Gateway:
             logger.warning("Cache read failed, calling the LLM: %s", error)
 
     async def _look_up_semantic(
-        self, semantic: SemanticCache, prompt: str, lookup: Lookup
+        self, semantic: SemanticCache, request: ChatRequest, lookup: Lookup
     ) -> None:
         # L2: a similar meaning.
         with metrics.STAGE.labels("embed").time():
-            lookup.vector = await semantic.embed(prompt)
+            lookup.vector = await semantic.embed(request.prompt)
         if lookup.vector is None:
             return
         try:
@@ -178,17 +178,39 @@ class Gateway:
             return
         lookup.similarity = match.similarity
         # L3: is it really the same question?
-        decision = await semantic.decide(prompt, match)
+        decision = await semantic.decide(request.prompt, match)
         lookup.verification = decision.verification
         if decision.verification is not None:
             metrics.VERIFICATIONS.labels(
                 "accepted" if decision.accepted else "rejected"
             ).inc()
         if decision.accepted:
-            # We do not save this answer again under the new wording. Copies of copies
-            # could drift, step by step, away from the original question.
             lookup.status = "semantic_hit"
             lookup.cached = match.answer
+            await self._remember_wording(semantic, request, lookup, match)
+
+    async def _remember_wording(
+        self,
+        semantic: SemanticCache,
+        request: ChatRequest,
+        lookup: Lookup,
+        match: Match,
+    ) -> None:
+        """Next time, exactly this wording is a fast L1 hit and needs no verifier.
+
+        Only in L1, not in L2: there, copies of copies could drift, step by step, away from
+        the original question.
+        """
+        try:
+            with self.breaker.guard(CacheUnavailable):
+                # The copy ends together with the original. A full TTL would let an old
+                # answer live longer than allowed.
+                remaining = await semantic.remaining_ms(match)
+                if remaining > 0:
+                    key = make_key(request.prompt, lookup.scope)
+                    await self.exact.set(key, match.answer, remaining)
+        except (CacheUnavailable, CircuitOpen) as error:
+            logger.warning("Cache write failed: %s", error)
 
     async def _save(
         self, request: ChatRequest, lookup: Lookup, answer: CachedAnswer

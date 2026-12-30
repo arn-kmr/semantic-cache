@@ -35,10 +35,10 @@ class FakeRedis:
         self._record("incr")
         self.data[key] = str(int(self.data.get(key, "0")) + 1)
 
-    async def set(self, key: str, value: str, ex: int) -> None:
+    async def set(self, key: str, value: str, px: int) -> None:
         self._record("set")
         self.data[key] = value
-        self.ttls[key] = ex
+        self.ttls[key] = px / 1000
 
 
 class CountingProvider:

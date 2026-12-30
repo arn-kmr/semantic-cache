@@ -26,6 +26,7 @@ class Match:
     prompt: str
     answer: CachedAnswer
     similarity: float
+    key: str
 
 
 @dataclass(frozen=True)
@@ -117,8 +118,18 @@ class SemanticCache:
             return None
         # Redis returns a distance: 0 means identical. Similarity is the opposite.
         return Match(
-            prompt=prompt, answer=answer, similarity=1 - float(document.distance)
+            prompt=prompt,
+            answer=answer,
+            similarity=1 - float(document.distance),
+            key=document.id,
         )
+
+    async def remaining_ms(self, match: Match) -> int:
+        """How long the entry will still live. Zero or less: it is already gone."""
+        try:
+            return await self.redis.pttl(match.key)
+        except (RedisError, OSError) as error:
+            raise CacheUnavailable(f"{type(error).__name__}: {error}") from error
 
     async def store(
         self, vector: Vector, scope: str, prompt: str, answer: CachedAnswer
