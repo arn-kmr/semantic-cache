@@ -75,7 +75,7 @@ def test_redis_outage_still_gives_an_answer(client, llm, fake_redis):
 
     assert ask(client)["cache_status"] == "unavailable"
     # One failed read and no write, so the user waits for one timeout and not two.
-    assert fake_redis.calls == ["get"]
+    assert fake_redis.calls == ["mget"]
 
 
 def test_damaged_entry_is_replaced(client, llm, fake_redis):
@@ -87,9 +87,9 @@ def test_damaged_entry_is_replaced(client, llm, fake_redis):
     assert ask(client)["cache_status"] == "exact_hit"
 
 
-def test_key_depends_on_model_and_separates_its_parts():
-    assert make_key("hi", "model-a", None) != make_key("hi", "model-b", None)
-    assert make_key("c", "m", "ab") != make_key("bc", "m", "a")
+def test_key_depends_on_the_scope_and_separates_its_parts():
+    assert make_key("hi", "scope-a") != make_key("hi", "scope-b")
+    assert make_key("c", "ab") != make_key("bc", "a")
 
 
 def test_normalize_keeps_what_can_change_the_meaning():

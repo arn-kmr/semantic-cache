@@ -1,7 +1,5 @@
 """L2 cache: reuse an answer when a question with a similar meaning was asked before."""
 
-import hashlib
-import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -18,11 +16,6 @@ from app.cache.verifier import Verifier
 from app.embeddings.service import Embedder, TextTooLong, Vector
 
 logger = logging.getLogger("uvicorn.error")
-
-
-def make_scope(model: str, system: str | None) -> str:
-    """Answers may only be shared inside one scope: same model and same system prompt."""
-    return hashlib.sha256(json.dumps([model, system or ""]).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -49,7 +42,7 @@ class SemanticCache:
         threshold: float,
         verifier: Verifier | None = None,
         verifier_threshold: float = 1.0,
-        namespace: str = "semantic:v1",
+        namespace: str = "semantic:v2",
     ) -> None:
         self.redis = redis
         self.embedder = embedder

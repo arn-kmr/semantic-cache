@@ -23,13 +23,21 @@ class SimilarityResponse(BaseModel):
 # exact_hit: the same text was asked before. semantic_hit: a similar question was.
 # miss: the LLM was called.
 # unavailable: Redis was down, so the LLM was called without a cache.
-CacheStatus = Literal["exact_hit", "semantic_hit", "miss", "unavailable"]
+# bypass: this question must not use the cache, see bypass_reason.
+CacheStatus = Literal["exact_hit", "semantic_hit", "miss", "unavailable", "bypass"]
+
+
+TOPIC_PATTERN = r"^[a-z0-9_-]{1,64}$"
 
 
 class ChatRequest(BaseModel):
     # Limits protect us: every input token costs money.
     prompt: str = Field(min_length=1, max_length=8_000)
     system: str | None = Field(default=None, max_length=4_000)
+    # A label for a group of answers, so they can be invalidated together.
+    topic: str | None = Field(default=None, pattern=TOPIC_PATTERN)
+    # Send false for personal questions. The client knows its users better than we do.
+    use_cache: bool = True
 
 
 class Usage(BaseModel):
@@ -45,6 +53,7 @@ class ChatResponse(BaseModel):
     model: str
     stop_reason: str
     cache_status: CacheStatus
+    bypass_reason: str | None
     # Score of the closest stored question, also on a miss. None if there was none.
     similarity: float | None
     # How sure the verifier is that both questions are the same. None if it did not run.
@@ -53,3 +62,8 @@ class ChatResponse(BaseModel):
     cost_usd: float
     saved_usd: float
     latency_ms: float
+
+
+class InvalidateResponse(BaseModel):
+    tenant: str
+    topic: str | None

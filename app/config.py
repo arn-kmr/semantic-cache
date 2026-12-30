@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     verifier_enabled: bool = True
     verifier_model: str = "cross-encoder/nli-deberta-v3-xsmall"
 
+    # One secret key per customer (tenant), as JSON: {"acme": "key-1", "globex": "key-2"}
+    # Empty means development mode: no key needed, and everybody is the tenant "default".
+    api_keys: dict[str, SecretStr] = {}
+
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"
     mock_latency_seconds: float = 0.8

@@ -13,7 +13,7 @@ logger = logging.getLogger("uvicorn.error")
 
 # Change the version when the stored format or the LLM settings change.
 # Old entries are then never read again, and expire by themselves.
-KEY_PREFIX = "exact:v1:"
+KEY_PREFIX = "exact:v2:"
 
 
 class CacheUnavailable(Exception):
@@ -43,11 +43,11 @@ def normalize(prompt: str) -> str:
     return " ".join(prompt.split())
 
 
-def make_key(prompt: str, model: str, system: str | None) -> str:
-    """Build a short, fixed-length key from everything that affects the answer."""
+def make_key(prompt: str, scope: str) -> str:
+    """Build a short, fixed-length key. The scope covers everything besides the prompt."""
     # JSON keeps the parts separate. Simply joining them would make
     # ("ab", "c") and ("a", "bc") look the same.
-    parts = json.dumps([model, system or "", normalize(prompt)])
+    parts = json.dumps([scope, normalize(prompt)])
     return KEY_PREFIX + hashlib.sha256(parts.encode()).hexdigest()
 
 

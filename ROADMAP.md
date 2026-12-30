@@ -148,4 +148,5 @@ semantic-cache/
 - [x] Patch 4: L2 semantic cache
 - [x] Patch 5: evaluation and threshold tuning (0.90 -> 0.975)
 - [x] Patch 6: L3 verifier
-- [ ] Patch 7: scoping, policy and invalidation
+- [x] Patch 7: scoping, policy and invalidation
+- [ ] Patch 8: single-flight, timeouts, fail-open

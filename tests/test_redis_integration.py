@@ -45,7 +45,7 @@ def with_redis(check, url=None):
 def test_answer_survives_a_round_trip_and_expires():
     async def check(redis):
         cache = ExactCache(redis, ttl_seconds=1)
-        key = make_key(f"test {uuid.uuid4()}", "mock", None)
+        key = make_key("test", uuid.uuid4().hex)
 
         assert await cache.get(key) is None
         await cache.set(key, ANSWER)

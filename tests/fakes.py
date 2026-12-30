@@ -27,6 +27,14 @@ class FakeRedis:
         self._record("get")
         return self.data.get(key)
 
+    async def mget(self, *keys: str) -> list[str | None]:
+        self._record("mget")
+        return [self.data.get(key) for key in keys]
+
+    async def incr(self, key: str) -> None:
+        self._record("incr")
+        self.data[key] = str(int(self.data.get(key, "0")) + 1)
+
     async def set(self, key: str, value: str, ex: int) -> None:
         self._record("set")
         self.data[key] = value

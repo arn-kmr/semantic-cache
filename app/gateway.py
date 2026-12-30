@@ -1,10 +1,13 @@
-"""The main flow: exact cache, semantic cache with verification, then the LLM."""
+"""The main flow: policy, exact cache, semantic cache with verification, then the LLM."""
 
 import logging
 import time
+from dataclasses import dataclass
 
 from app.cache.exact import CachedAnswer, CacheUnavailable, ExactCache, make_key
-from app.cache.semantic import SemanticCache, make_scope
+from app.cache.policy import bypass_reason
+from app.cache.scope import Generations, make_scope
+from app.cache.semantic import SemanticCache
 from app.embeddings.service import Vector
 from app.metrics.cost import calculate_cost
 from app.providers.base import LLMProvider, LLMResult
@@ -13,135 +16,138 @@ from app.schemas import CacheStatus, ChatRequest, ChatResponse, Usage
 logger = logging.getLogger("uvicorn.error")
 
 
+@dataclass
+class Lookup:
+    """What we learned while looking in the cache. `cached` is only set on a hit."""
+
+    status: CacheStatus = "miss"
+    cached: CachedAnswer | None = None
+    bypass_reason: str | None = None
+    similarity: float | None = None
+    verification: float | None = None
+    # Kept for saving the new answer after a miss.
+    scope: str = ""
+    vector: Vector | None = None
+
+
+@dataclass
+class Gateway:
+    provider: LLMProvider
+    exact: ExactCache
+    semantic: SemanticCache | None
+    generations: Generations
+
+    async def answer(self, request: ChatRequest, tenant: str) -> ChatResponse:
+        # perf_counter only moves forward. time.time() can jump if the clock is adjusted.
+        started = time.perf_counter()
+        lookup = await self._look_up(request, tenant)
+        if lookup.cached:
+            return self._respond(started, lookup, lookup.cached)
+
+        result = await self.provider.complete(request.prompt, request.system)
+        fresh = CachedAnswer(
+            text=result.text,
+            model=result.model,
+            stop_reason=result.stop_reason,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+        )
+        # Only save after a normal miss. After a bypass we must not, and after a failed
+        # read the write would only wait for another timeout.
+        if lookup.status == "miss" and is_cacheable(result):
+            await self._save(request, lookup, fresh)
+        return self._respond(started, lookup, fresh)
+
+    async def _look_up(self, request: ChatRequest, tenant: str) -> Lookup:
+        reason = bypass_reason(request.prompt) if request.use_cache else "client"
+        if reason:
+            return Lookup(status="bypass", bypass_reason=reason)
+
+        lookup = Lookup()
+        try:
+            # Read the generation before calling the LLM. If the cache is invalidated while
+            # the LLM is working, the answer is saved under the old generation and never used.
+            generation = await self.generations.current(tenant, request.topic)
+            lookup.scope = make_scope(
+                tenant, request.topic, self.provider.model, request.system, generation
+            )
+
+            # L1: the same text. Cheapest and safest, so it goes first.
+            lookup.cached = await self.exact.get(make_key(request.prompt, lookup.scope))
+            if lookup.cached:
+                lookup.status = "exact_hit"
+            elif self.semantic:
+                await self._look_up_semantic(self.semantic, request.prompt, lookup)
+        except CacheUnavailable as error:
+            # Fail open: a broken cache must not stop users from getting an answer.
+            logger.warning("Cache read failed, calling the LLM: %s", error)
+            lookup.status = "unavailable"
+        return lookup
+
+    async def _look_up_semantic(
+        self, semantic: SemanticCache, prompt: str, lookup: Lookup
+    ) -> None:
+        # L2: a similar meaning.
+        lookup.vector = await semantic.embed(prompt)
+        if lookup.vector is None:
+            return
+        match = await semantic.find_closest(lookup.vector, lookup.scope)
+        if match is None:
+            return
+        lookup.similarity = match.similarity
+        # L3: is it really the same question?
+        decision = await semantic.decide(prompt, match)
+        lookup.verification = decision.verification
+        if decision.accepted:
+            # We do not save this answer again under the new wording. Copies of copies
+            # could drift, step by step, away from the original question.
+            lookup.status = "semantic_hit"
+            lookup.cached = match.answer
+
+    async def _save(
+        self, request: ChatRequest, lookup: Lookup, answer: CachedAnswer
+    ) -> None:
+        try:
+            await self.exact.set(make_key(request.prompt, lookup.scope), answer)
+            if self.semantic and lookup.vector is not None:
+                await self.semantic.store(
+                    lookup.vector, lookup.scope, request.prompt, answer
+                )
+        except CacheUnavailable as error:
+            logger.warning("Cache write failed: %s", error)
+
+    def _respond(
+        self, started: float, lookup: Lookup, answer: CachedAnswer
+    ) -> ChatResponse:
+        price = calculate_cost(answer.model, answer.input_tokens, answer.output_tokens)
+        is_hit = lookup.cached is not None
+        response = ChatResponse(
+            answer=answer.text,
+            provider=self.provider.name,
+            model=answer.model,
+            stop_reason=answer.stop_reason,
+            cache_status=lookup.status,
+            bypass_reason=lookup.bypass_reason,
+            similarity=rounded(lookup.similarity),
+            verification=rounded(lookup.verification),
+            # A hit uses no tokens. Report what the LLM call would have cost as the saving.
+            usage=Usage(
+                input_tokens=0 if is_hit else answer.input_tokens,
+                output_tokens=0 if is_hit else answer.output_tokens,
+            ),
+            cost_usd=0 if is_hit else price,
+            saved_usd=price if is_hit else 0,
+            latency_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        # Log everything except the answer: texts can contain private information.
+        logger.info("chat %s", response.model_dump_json(exclude={"answer"}))
+        return response
+
+
 def is_cacheable(result: LLMResult) -> bool:
     """Only complete answers. Never repeat a cut-off or refused answer to everyone."""
     return result.stop_reason == "end_turn" and bool(result.text.strip())
 
 
-async def answer(
-    request: ChatRequest,
-    provider: LLMProvider,
-    exact: ExactCache,
-    semantic: SemanticCache | None,
-) -> ChatResponse:
-    # perf_counter only moves forward. time.time() can jump if the clock is adjusted.
-    started = time.perf_counter()
-    key = make_key(request.prompt, provider.model, request.system)
-    scope = make_scope(provider.model, request.system)
-    status: CacheStatus = "miss"
-    vector: Vector | None = None
-    similarity: float | None = None
-    verification: float | None = None
-
-    try:
-        # L1: the same text. Cheapest and safest, so it goes first.
-        if cached := await exact.get(key):
-            return build_hit(started, provider, cached, "exact_hit", None, None)
-
-        # L2: a similar meaning.
-        if semantic:
-            vector = await semantic.embed(request.prompt)
-        if semantic and vector is not None:
-            match = await semantic.find_closest(vector, scope)
-            if match:
-                similarity = match.similarity
-                # L3: is it really the same question?
-                decision = await semantic.decide(request.prompt, match)
-                verification = decision.verification
-                if decision.accepted:
-                    # We do not save this answer again under the new wording. Copies of
-                    # copies could drift, step by step, away from the original question.
-                    return build_hit(
-                        started,
-                        provider,
-                        match.answer,
-                        "semantic_hit",
-                        similarity,
-                        verification,
-                    )
-    except CacheUnavailable as error:
-        # Fail open: a broken cache must not stop users from getting an answer.
-        logger.warning("Cache read failed, calling the LLM: %s", error)
-        status = "unavailable"
-
-    result = await provider.complete(request.prompt, request.system)
-    fresh = CachedAnswer(
-        text=result.text,
-        model=result.model,
-        stop_reason=result.stop_reason,
-        input_tokens=result.input_tokens,
-        output_tokens=result.output_tokens,
-    )
-
-    # If the read failed, skip the write: it would only wait for another timeout.
-    if status == "miss" and is_cacheable(result):
-        try:
-            await exact.set(key, fresh)
-            if semantic and vector is not None:
-                await semantic.store(vector, scope, request.prompt, fresh)
-        except CacheUnavailable as error:
-            logger.warning("Cache write failed: %s", error)
-
-    usage = Usage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
-    cost = calculate_cost(result.model, result.input_tokens, result.output_tokens)
-    return build_response(
-        started, provider, fresh, status, similarity, verification, usage, cost, 0
-    )
-
-
-def build_hit(
-    started: float,
-    provider: LLMProvider,
-    cached: CachedAnswer,
-    status: CacheStatus,
-    similarity: float | None,
-    verification: float | None,
-) -> ChatResponse:
-    """A hit uses no tokens and costs nothing. Report what the LLM call would have cost."""
-    nothing = Usage(input_tokens=0, output_tokens=0)
-    saved = calculate_cost(cached.model, cached.input_tokens, cached.output_tokens)
-    return build_response(
-        started, provider, cached, status, similarity, verification, nothing, 0, saved
-    )
-
-
-def build_response(
-    started: float,
-    provider: LLMProvider,
-    answer: CachedAnswer,
-    status: CacheStatus,
-    similarity: float | None,
-    verification: float | None,
-    usage: Usage,
-    cost: float,
-    saved: float,
-) -> ChatResponse:
-    latency_ms = (time.perf_counter() - started) * 1000
-    # Log numbers only. Prompts can contain private information.
-    logger.info(
-        "chat cache=%s similarity=%s verification=%s model=%s in=%d out=%d cost=$%.8f saved=$%.8f "
-        "latency=%.1fms stop=%s",
-        status,
-        "none" if similarity is None else f"{similarity:.3f}",
-        "none" if verification is None else f"{verification:.3f}",
-        answer.model,
-        usage.input_tokens,
-        usage.output_tokens,
-        cost,
-        saved,
-        latency_ms,
-        answer.stop_reason,
-    )
-    return ChatResponse(
-        answer=answer.text,
-        provider=provider.name,
-        model=answer.model,
-        stop_reason=answer.stop_reason,
-        cache_status=status,
-        similarity=None if similarity is None else round(similarity, 4),
-        verification=None if verification is None else round(verification, 4),
-        usage=usage,
-        cost_usd=cost,
-        saved_usd=saved,
-        latency_ms=round(latency_ms, 1),
-    )
+def rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 4)

@@ -2,26 +2,31 @@
 
 import asyncio
 import logging
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.security import APIKeyHeader
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app import gateway
-from app.cache.exact import ExactCache
+from app.cache.exact import CacheUnavailable, ExactCache
+from app.cache.scope import Generations
 from app.cache.semantic import SemanticCache
 from app.cache.verifier import Verifier
 from app.config import get_settings
 from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
+from app.gateway import Gateway
 from app.providers import create_provider
 from app.providers.base import LLMProvider, ProviderError
 from app.schemas import (
+    TOPIC_PATTERN,
     ChatRequest,
     ChatResponse,
     HealthResponse,
+    InvalidateResponse,
     SimilarityRequest,
     SimilarityResponse,
 )
@@ -77,6 +82,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
+# Reads the X-API-Key header and adds an "Authorize" button to /docs.
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def get_tenant(key: Annotated[str | None, Depends(api_key_header)]) -> str:
+    """Find out who is calling. The tenant comes from the secret key and never from the
+    request body, because there anybody could write another customer's name."""
+    if not settings.api_keys:
+        return "default"
+    for tenant, secret in settings.api_keys.items():
+        # A normal == stops at the first wrong character, and that tiny time difference
+        # can help to guess a key. compare_digest always takes the same time.
+        if key and secrets.compare_digest(
+            key.encode(), secret.get_secret_value().encode()
+        ):
+            return tenant
+    raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key")
+
 
 def get_redis(request: Request) -> Redis:
     """Give routes the shared Redis client. Tests can replace this function."""
@@ -120,6 +143,19 @@ def get_semantic_cache(
     )
 
 
+def get_generations(redis: Annotated[Redis, Depends(get_redis)]) -> Generations:
+    return Generations(redis)
+
+
+def get_gateway(
+    provider: Annotated[LLMProvider, Depends(get_provider)],
+    exact: Annotated[ExactCache, Depends(get_cache)],
+    semantic: Annotated[SemanticCache | None, Depends(get_semantic_cache)],
+    generations: Annotated[Generations, Depends(get_generations)],
+) -> Gateway:
+    return Gateway(provider, exact, semantic, generations)
+
+
 @app.get("/health")
 async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
     """Report whether the API and Redis are working.
@@ -139,20 +175,40 @@ async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
 @app.post("/v1/chat")
 async def chat(
     body: ChatRequest,
-    provider: Annotated[LLMProvider, Depends(get_provider)],
-    exact: Annotated[ExactCache, Depends(get_cache)],
-    semantic: Annotated[SemanticCache | None, Depends(get_semantic_cache)],
+    tenant: Annotated[str, Depends(get_tenant)],
+    gateway: Annotated[Gateway, Depends(get_gateway)],
 ) -> ChatResponse:
     """Answer from a cache if possible, otherwise from the LLM."""
     try:
-        return await gateway.answer(body, provider, exact, semantic)
+        return await gateway.answer(body, tenant)
     except ProviderError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
 
+@app.delete("/v1/cache")
+async def invalidate_cache(
+    tenant: Annotated[str, Depends(get_tenant)],
+    generations: Annotated[Generations, Depends(get_generations)],
+    topic: Annotated[str | None, Query(pattern=TOPIC_PATTERN)] = None,
+) -> InvalidateResponse:
+    """Forget your own saved answers: those of one topic, or all of them."""
+    try:
+        await generations.invalidate(tenant, topic)
+    except CacheUnavailable as error:
+        # Do not fail open here. The caller must know that old answers may still be used.
+        logger.error("Invalidation failed: %s", error)
+        raise HTTPException(
+            status_code=503,
+            detail="The cache is not reachable. Nothing was invalidated.",
+        ) from error
+    return InvalidateResponse(tenant=tenant, topic=topic)
+
+
 @app.post("/v1/similarity")
 async def similarity(
-    body: SimilarityRequest, embedder: Annotated[Embedder, Depends(get_embedder)]
+    body: SimilarityRequest,
+    tenant: Annotated[str, Depends(get_tenant)],  # only checks the key
+    embedder: Annotated[Embedder, Depends(get_embedder)],
 ) -> SimilarityResponse:
     """Compare the meaning of two texts. For learning and debugging."""
     try:

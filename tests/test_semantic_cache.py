@@ -11,11 +11,12 @@ import pytest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app import gateway
 from app.cache.exact import ExactCache
+from app.cache.scope import Generations
 from app.cache.semantic import SemanticCache
 from app.config import get_settings
 from app.embeddings.service import TextTooLong
+from app.gateway import Gateway
 from app.schemas import ChatRequest
 from tests.fakes import CountingProvider
 
@@ -58,16 +59,18 @@ class Setup:
     def __init__(self, redis, ttl=60, verifier=None):
         namespace = f"test:{uuid.uuid4().hex}"
         self.llm = CountingProvider()
-        self.exact = ExactCache(redis, ttl)
         self.semantic = SemanticCache(
             redis, FakeEmbedder(), ttl, 0.90, verifier, 0.5, namespace
         )
-        # A unique system prompt keeps the exact cache of each test separate too.
-        self.system = namespace
+        self.gateway = Gateway(
+            self.llm, ExactCache(redis, ttl), self.semantic, Generations(redis)
+        )
+        # A unique tenant keeps the exact cache of each test separate too.
+        self.tenant = namespace
 
-    async def ask(self, prompt, system=None):
-        request = ChatRequest(prompt=prompt, system=system or self.system)
-        return await gateway.answer(request, self.llm, self.exact, self.semantic)
+    async def ask(self, prompt, tenant=None, **options):
+        request = ChatRequest(prompt=prompt, **options)
+        return await self.gateway.answer(request, tenant or self.tenant)
 
 
 def run(check, **options):
@@ -135,10 +138,41 @@ def test_same_text_is_still_an_exact_hit():
 def test_other_system_prompt_is_another_scope():
     async def check(s):
         await s.ask("reset password")
-        other = await s.ask("forgot password", system=s.system + " in Hindi")
+        other = await s.ask("forgot password", system="Answer in Hindi")
 
         assert other.cache_status == "miss"
         assert other.similarity is None
+
+    run(check)
+
+
+def test_other_tenant_never_gets_the_answer():
+    """Same Redis, same index, nearly the same question. Only the tenant differs."""
+
+    async def check(s):
+        first = await s.ask("reset password")
+        other = await s.ask("forgot password", tenant=s.tenant + "-other")
+
+        # The closest question exists, but the other tenant cannot even see its score.
+        assert (other.cache_status, other.similarity) == ("miss", None)
+        assert other.answer != first.answer
+        # The first tenant still gets its own answer, not the newer one.
+        assert (await s.ask("forgot password")).answer == first.answer
+
+    run(check)
+
+
+def test_invalidation_also_reaches_the_semantic_cache():
+    async def check(s):
+        await s.ask("reset password", topic="login")
+        assert (
+            await s.ask("forgot password", topic="login")
+        ).cache_status == "semantic_hit"
+
+        await s.gateway.generations.invalidate(s.tenant, "login")
+
+        after = await s.ask("forgot password", topic="login")
+        assert (after.cache_status, after.similarity) == ("miss", None)
 
     run(check)
 
