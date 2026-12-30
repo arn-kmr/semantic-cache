@@ -10,6 +10,7 @@ from app.cache.policy import bypass_reason
 from app.cache.scope import Generations, make_scope
 from app.cache.semantic import SemanticCache
 from app.embeddings.service import Vector
+from app.metrics import prometheus as metrics
 from app.metrics.cost import calculate_cost
 from app.providers.base import LLMProvider, ProviderError
 from app.resilience import CircuitBreaker, CircuitOpen, SingleFlight
@@ -52,9 +53,19 @@ class Gateway:
     async def answer(self, request: ChatRequest, tenant: str) -> ChatResponse:
         # perf_counter only moves forward. time.time() can jump if the clock is adjusted.
         started = time.perf_counter()
+        try:
+            return await self._answer(request, tenant, started)
+        except ProviderError:
+            metrics.REQUESTS.labels("error").inc()
+            metrics.LATENCY.labels("error").observe(time.perf_counter() - started)
+            raise
 
+    async def _answer(
+        self, request: ChatRequest, tenant: str, started: float
+    ) -> ChatResponse:
         reason = bypass_reason(request.prompt) if request.use_cache else "client"
         if reason:
+            metrics.BYPASSES.labels(reason).inc()
             lookup = Lookup(status="bypass", bypass_reason=reason)
             return self._respond(started, lookup, await self._ask_llm(request))
 
@@ -91,10 +102,19 @@ class Gateway:
     async def _ask_llm(self, request: ChatRequest) -> CachedAnswer:
         try:
             # A limit for everything together, including the retries inside the SDK.
-            async with asyncio.timeout(self.llm_deadline_seconds):
-                result = await self.provider.complete(request.prompt, request.system)
+            with metrics.STAGE.labels("llm").time():
+                async with asyncio.timeout(self.llm_deadline_seconds):
+                    result = await self.provider.complete(
+                        request.prompt, request.system
+                    )
         except TimeoutError as error:
             raise ProviderError("The LLM took too long to answer", 504) from error
+        # Count the cost here and not in the response: we also pay if the user has left.
+        metrics.TOKENS.labels("input").inc(result.input_tokens)
+        metrics.TOKENS.labels("output").inc(result.output_tokens)
+        metrics.COST.inc(
+            calculate_cost(result.model, result.input_tokens, result.output_tokens)
+        )
         return CachedAnswer(
             text=result.text,
             model=result.model,
@@ -110,7 +130,10 @@ class Gateway:
 
         lookup = Lookup()
         try:
-            with self.breaker.guard(CacheUnavailable):
+            with (
+                metrics.STAGE.labels("exact").time(),
+                self.breaker.guard(CacheUnavailable),
+            ):
                 # Read the generation before calling the LLM. If the cache is invalidated
                 # while the LLM is working, the answer is saved under the old generation
                 # and never used.
@@ -138,11 +161,15 @@ class Gateway:
         self, semantic: SemanticCache, prompt: str, lookup: Lookup
     ) -> None:
         # L2: a similar meaning.
-        lookup.vector = await semantic.embed(prompt)
+        with metrics.STAGE.labels("embed").time():
+            lookup.vector = await semantic.embed(prompt)
         if lookup.vector is None:
             return
         try:
-            with self.breaker.guard(CacheUnavailable):
+            with (
+                metrics.STAGE.labels("search").time(),
+                self.breaker.guard(CacheUnavailable),
+            ):
                 match = await semantic.find_closest(lookup.vector, lookup.scope)
         except (CacheUnavailable, CircuitOpen) as error:
             self._cache_failed(lookup, error)
@@ -153,6 +180,10 @@ class Gateway:
         # L3: is it really the same question?
         decision = await semantic.decide(prompt, match)
         lookup.verification = decision.verification
+        if decision.verification is not None:
+            metrics.VERIFICATIONS.labels(
+                "accepted" if decision.accepted else "rejected"
+            ).inc()
         if decision.accepted:
             # We do not save this answer again under the new wording. Copies of copies
             # could drift, step by step, away from the original question.
@@ -195,6 +226,9 @@ class Gateway:
             saved_usd=price if is_hit else 0,
             latency_ms=round((time.perf_counter() - started) * 1000, 1),
         )
+        metrics.REQUESTS.labels(lookup.status).inc()
+        metrics.LATENCY.labels(lookup.status).observe(response.latency_ms / 1000)
+        metrics.SAVED.inc(response.saved_usd)
         # Log everything except the answer: texts can contain private information.
         logger.info("chat %s", response.model_dump_json(exclude={"answer"}))
         return response

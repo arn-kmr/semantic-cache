@@ -14,6 +14,7 @@ from redis.exceptions import RedisError, ResponseError
 from app.cache.exact import CachedAnswer, CacheUnavailable, normalize
 from app.cache.verifier import Verifier
 from app.embeddings.service import Embedder, TextTooLong, Vector
+from app.metrics import prometheus as metrics
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -75,7 +76,10 @@ class SemanticCache:
         if self.verifier is None:
             return Decision(accepted=True, verification=None)
         try:
-            score = await self.verifier.same_meaning(normalize(prompt), match.prompt)
+            with metrics.STAGE.labels("verify").time():
+                score = await self.verifier.same_meaning(
+                    normalize(prompt), match.prompt
+                )
         except Exception:
             # Without a check we cannot trust the match, so we treat it as a miss.
             logger.exception("Verification failed, not using the cached answer")

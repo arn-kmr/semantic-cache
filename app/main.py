@@ -7,8 +7,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import APIKeyHeader
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -19,6 +20,7 @@ from app.cache.verifier import Verifier
 from app.config import get_settings
 from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
 from app.gateway import Gateway
+from app.metrics.prometheus import REDIS_PAUSED
 from app.providers import create_provider
 from app.providers.base import LLMProvider, ProviderError
 from app.resilience import CircuitBreaker, SingleFlight
@@ -184,6 +186,13 @@ async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
         logger.warning("Redis check failed: %s: %s", type(error).__name__, error)
         return HealthResponse(status="degraded", api="up", redis="down")
     return HealthResponse(status="ok", api="up", redis="up")
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics(request: Request) -> Response:
+    """Numbers for Prometheus. Keep this page private when you deploy."""
+    REDIS_PAUSED.set(request.app.state.breaker.open_until is not None)
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.post("/v1/chat")

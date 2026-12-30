@@ -150,4 +150,5 @@ semantic-cache/
 - [x] Patch 6: L3 verifier
 - [x] Patch 7: scoping, policy and invalidation
 - [x] Patch 8: single-flight, circuit breaker, deadline
-- [ ] Patch 9: Prometheus and Grafana
+- [x] Patch 9: Prometheus and Grafana
+- [ ] Patch 10: load test and comparison

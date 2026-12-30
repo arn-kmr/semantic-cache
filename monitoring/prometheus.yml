@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: semantic-cache
+    static_configs:
+      # From inside a container, this name means "the computer that runs Docker".
+      - targets: ["host.docker.internal:8000"]
