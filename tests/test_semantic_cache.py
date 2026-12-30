@@ -38,14 +38,30 @@ class FakeEmbedder:
         return [np.array(VECTORS[text], dtype=np.float32) for text in texts]
 
 
+class FakeVerifier:
+    """Says what we tell it to, and remembers what it was asked."""
+
+    def __init__(self, score):
+        self.score = score
+        self.asked = []
+
+    async def same_meaning(self, first, second):
+        self.asked.append((first, second))
+        if self.score is None:
+            raise RuntimeError("model crashed")
+        return self.score
+
+
 class Setup:
     """Everything one test needs, in a private corner of Redis."""
 
-    def __init__(self, redis, ttl=60):
+    def __init__(self, redis, ttl=60, verifier=None):
         namespace = f"test:{uuid.uuid4().hex}"
         self.llm = CountingProvider()
         self.exact = ExactCache(redis, ttl)
-        self.semantic = SemanticCache(redis, FakeEmbedder(), ttl, 0.90, namespace)
+        self.semantic = SemanticCache(
+            redis, FakeEmbedder(), ttl, 0.90, verifier, 0.5, namespace
+        )
         # A unique system prompt keeps the exact cache of each test separate too.
         self.system = namespace
 
@@ -179,3 +195,40 @@ def test_many_first_requests_can_create_the_index_together():
         assert (await s.ask("forgot password")).cache_status == "semantic_hit"
 
     run(check)
+
+
+def test_verifier_can_confirm_a_match():
+    verifier = FakeVerifier(0.8)
+
+    async def check(s):
+        await s.ask("reset password")
+        second = await s.ask("forgot password")
+
+        assert second.cache_status == "semantic_hit"
+        assert second.verification == 0.8
+        assert verifier.asked == [("forgot password", "reset password")]
+
+    run(check, verifier=verifier)
+
+
+@pytest.mark.parametrize("score", [0.1, None])
+def test_verifier_can_reject_a_match_and_a_crash_counts_as_rejection(score):
+    async def check(s):
+        await s.ask("reset password")
+        second = await s.ask("forgot password")
+
+        assert second.cache_status == "miss"
+        assert second.answer == "answer 2"  # a fresh answer, not the cached one
+
+    run(check, verifier=FakeVerifier(score))
+
+
+def test_verifier_is_not_used_for_distant_questions():
+    verifier = FakeVerifier(1.0)
+
+    async def check(s):
+        await s.ask("reset password")
+        assert (await s.ask("delete account")).cache_status == "miss"
+        assert verifier.asked == []
+
+    run(check, verifier=verifier)

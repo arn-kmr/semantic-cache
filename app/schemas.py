@@ -47,6 +47,8 @@ class ChatResponse(BaseModel):
     cache_status: CacheStatus
     # Score of the closest stored question, also on a miss. None if there was none.
     similarity: float | None
+    # How sure the verifier is that both questions are the same. None if it did not run.
+    verification: float | None
     usage: Usage
     cost_usd: float
     saved_usd: float

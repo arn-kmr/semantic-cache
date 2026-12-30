@@ -2,6 +2,7 @@
 
 - Quora: real questions from Quora, labelled by people. Some labels are wrong.
 - PAWS: sentences built to be tricky, with nearly the same words.
+- Medical: patient questions, each rewritten by doctors. Never used for tuning.
 - Hard pairs: 40 pairs written by hand for this project.
 
 The public datasets are downloaded and not stored in Git, because they have their own licences.
@@ -62,6 +63,18 @@ def load_paws(size: int) -> list[Pair]:
     )
     random.Random(SEED).shuffle(rows)
     return [Pair(r["sentence1"], r["sentence2"], r["label"] == 1) for r in rows[:size]]
+
+
+def load_medical(size: int) -> list[Pair]:
+    rows = _download(
+        "curaihealth/medical_questions_pairs",
+        "data/train-00000-of-00001.parquet",
+        "d91d9da9b2a843fc09ab9d48568d2a93bf58bd0d",
+    )
+    random.Random(SEED).shuffle(rows)
+    return [
+        Pair(r["question_1"], r["question_2"], r["label"] == 1) for r in rows[:size]
+    ]
 
 
 def load_hard_pairs() -> list[Pair]:

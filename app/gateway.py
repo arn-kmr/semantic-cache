@@ -1,4 +1,4 @@
-"""The main flow: exact cache, then semantic cache, then the LLM."""
+"""The main flow: exact cache, semantic cache with verification, then the LLM."""
 
 import logging
 import time
@@ -31,11 +31,12 @@ async def answer(
     status: CacheStatus = "miss"
     vector: Vector | None = None
     similarity: float | None = None
+    verification: float | None = None
 
     try:
         # L1: the same text. Cheapest and safest, so it goes first.
         if cached := await exact.get(key):
-            return build_hit(started, provider, cached, "exact_hit", None)
+            return build_hit(started, provider, cached, "exact_hit", None, None)
 
         # L2: a similar meaning.
         if semantic:
@@ -44,11 +45,19 @@ async def answer(
             match = await semantic.find_closest(vector, scope)
             if match:
                 similarity = match.similarity
-                if semantic.accepts(match):
+                # L3: is it really the same question?
+                decision = await semantic.decide(request.prompt, match)
+                verification = decision.verification
+                if decision.accepted:
                     # We do not save this answer again under the new wording. Copies of
                     # copies could drift, step by step, away from the original question.
                     return build_hit(
-                        started, provider, match.answer, "semantic_hit", similarity
+                        started,
+                        provider,
+                        match.answer,
+                        "semantic_hit",
+                        similarity,
+                        verification,
                     )
     except CacheUnavailable as error:
         # Fail open: a broken cache must not stop users from getting an answer.
@@ -75,7 +84,9 @@ async def answer(
 
     usage = Usage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
     cost = calculate_cost(result.model, result.input_tokens, result.output_tokens)
-    return build_response(started, provider, fresh, status, similarity, usage, cost, 0)
+    return build_response(
+        started, provider, fresh, status, similarity, verification, usage, cost, 0
+    )
 
 
 def build_hit(
@@ -84,12 +95,13 @@ def build_hit(
     cached: CachedAnswer,
     status: CacheStatus,
     similarity: float | None,
+    verification: float | None,
 ) -> ChatResponse:
     """A hit uses no tokens and costs nothing. Report what the LLM call would have cost."""
     nothing = Usage(input_tokens=0, output_tokens=0)
     saved = calculate_cost(cached.model, cached.input_tokens, cached.output_tokens)
     return build_response(
-        started, provider, cached, status, similarity, nothing, 0, saved
+        started, provider, cached, status, similarity, verification, nothing, 0, saved
     )
 
 
@@ -99,6 +111,7 @@ def build_response(
     answer: CachedAnswer,
     status: CacheStatus,
     similarity: float | None,
+    verification: float | None,
     usage: Usage,
     cost: float,
     saved: float,
@@ -106,10 +119,11 @@ def build_response(
     latency_ms = (time.perf_counter() - started) * 1000
     # Log numbers only. Prompts can contain private information.
     logger.info(
-        "chat cache=%s similarity=%s model=%s in=%d out=%d cost=$%.8f saved=$%.8f "
+        "chat cache=%s similarity=%s verification=%s model=%s in=%d out=%d cost=$%.8f saved=$%.8f "
         "latency=%.1fms stop=%s",
         status,
         "none" if similarity is None else f"{similarity:.3f}",
+        "none" if verification is None else f"{verification:.3f}",
         answer.model,
         usage.input_tokens,
         usage.output_tokens,
@@ -125,6 +139,7 @@ def build_response(
         stop_reason=answer.stop_reason,
         cache_status=status,
         similarity=None if similarity is None else round(similarity, 4),
+        verification=None if verification is None else round(verification, 4),
         usage=usage,
         cost_usd=cost,
         saved_usd=saved,

@@ -147,4 +147,5 @@ semantic-cache/
 - [x] Patch 3: embeddings and similarity
 - [x] Patch 4: L2 semantic cache
 - [x] Patch 5: evaluation and threshold tuning (0.90 -> 0.975)
-- [ ] Patch 6: L3 verifier
+- [x] Patch 6: L3 verifier
+- [ ] Patch 7: scoping, policy and invalidation

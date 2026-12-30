@@ -21,11 +21,12 @@ def fake_redis():
 
 @pytest.fixture
 def client(fake_redis, monkeypatch):
-    async def no_embedder():
+    async def no_model():
         return None
 
-    # Most tests do not need the real model, so skip loading it.
-    monkeypatch.setattr(main, "load_embedder", no_embedder)
+    # Most tests do not need the real models, so skip loading them.
+    monkeypatch.setattr(main, "load_embedder", no_model)
+    monkeypatch.setattr(main, "load_verifier", no_model)
     app.dependency_overrides[get_redis] = lambda: fake_redis
     with TestClient(app) as test_client:
         yield test_client

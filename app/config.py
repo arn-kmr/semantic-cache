@@ -28,9 +28,16 @@ class Settings(BaseSettings):
     embedding_cache_dir: str = "models"
 
     semantic_cache_enabled: bool = True
-    # Chosen from data for the default embedding model: see evaluation/threshold.py.
-    # Another model needs its own value, because every model scores differently.
-    semantic_threshold: float = Field(default=0.975, ge=0, le=1)
+    # These values were chosen from data for the default models. Other models need their
+    # own values, because every model scores differently.
+    # With the verifier (evaluation/verifier.py): both scores must be high enough.
+    semantic_threshold: float = Field(default=0.93, ge=0, le=1)
+    verifier_threshold: float = Field(default=0.20, ge=0, le=1)
+    # Without the verifier (evaluation/threshold.py): much stricter, to stay safe.
+    semantic_strict_threshold: float = Field(default=0.975, ge=0, le=1)
+
+    verifier_enabled: bool = True
+    verifier_model: str = "cross-encoder/nli-deberta-v3-xsmall"
 
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"

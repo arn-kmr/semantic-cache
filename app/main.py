@@ -13,6 +13,7 @@ from redis.exceptions import RedisError
 from app import gateway
 from app.cache.exact import ExactCache
 from app.cache.semantic import SemanticCache
+from app.cache.verifier import Verifier
 from app.config import get_settings
 from app.embeddings.service import Embedder, TextTooLong, cosine_similarity
 from app.providers import create_provider
@@ -41,11 +42,26 @@ async def load_embedder() -> Embedder | None:
         return None
 
 
+async def load_verifier() -> Verifier | None:
+    if not settings.verifier_enabled:
+        return None
+    try:
+        return await asyncio.to_thread(
+            Verifier, settings.verifier_model, settings.embedding_cache_dir
+        )
+    except Exception:
+        logger.exception(
+            "Could not load the verifier, using the strict threshold instead"
+        )
+        return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Code before `yield` runs at startup, code after it at shutdown."""
     app.state.provider = create_provider(settings)
     app.state.embedder = await load_embedder()
+    app.state.verifier = await load_verifier()
     # One client for the whole app. It keeps a pool of reusable connections.
     # It connects on first use, so the API starts even when Redis is down.
     app.state.redis = Redis.from_url(
@@ -92,8 +108,15 @@ def get_semantic_cache(
     embedder = request.app.state.embedder
     if embedder is None or not settings.semantic_cache_enabled:
         return None
+    verifier = request.app.state.verifier
     return SemanticCache(
-        redis, embedder, settings.cache_ttl_seconds, settings.semantic_threshold
+        redis,
+        embedder,
+        settings.cache_ttl_seconds,
+        # Without the second check, only accept matches that are almost identical.
+        settings.semantic_threshold if verifier else settings.semantic_strict_threshold,
+        verifier,
+        settings.verifier_threshold,
     )
 
 

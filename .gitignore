@@ -7,3 +7,4 @@ models/
 
 # Chat exports from Claude Code: private
 /20??-??-??-*.txt
+evaluation/results/scores.npz

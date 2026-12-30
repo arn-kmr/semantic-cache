@@ -1681,8 +1681,11 @@ dependencies = [
     { name = "anthropic" },
     { name = "fastapi" },
     { name = "fastembed" },
+    { name = "huggingface-hub" },
+    { name = "onnxruntime" },
     { name = "pydantic-settings" },
     { name = "redis" },
+    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1702,8 +1705,11 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.25.0" },
     { name = "fastapi", specifier = ">=0.169.1" },
     { name = "fastembed", specifier = ">=0.10.0" },
+    { name = "huggingface-hub", specifier = ">=2.8.0" },
+    { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "redis", specifier = ">=6" },
+    { name = "tokenizers", specifier = ">=0.23.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
 ]
 

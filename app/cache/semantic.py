@@ -14,6 +14,7 @@ from redis.commands.search.query import Query
 from redis.exceptions import RedisError, ResponseError
 
 from app.cache.exact import CachedAnswer, CacheUnavailable, normalize
+from app.cache.verifier import Verifier
 from app.embeddings.service import Embedder, TextTooLong, Vector
 
 logger = logging.getLogger("uvicorn.error")
@@ -28,8 +29,15 @@ def make_scope(model: str, system: str | None) -> str:
 class Match:
     """The closest stored question. Close does not mean it is close enough to use."""
 
+    prompt: str
     answer: CachedAnswer
     similarity: float
+
+
+@dataclass(frozen=True)
+class Decision:
+    accepted: bool
+    verification: float | None  # None if the verifier did not run
 
 
 class SemanticCache:
@@ -39,12 +47,16 @@ class SemanticCache:
         embedder: Embedder,
         ttl_seconds: int,
         threshold: float,
+        verifier: Verifier | None = None,
+        verifier_threshold: float = 1.0,
         namespace: str = "semantic:v1",
     ) -> None:
         self.redis = redis
         self.embedder = embedder
         self.ttl_seconds = ttl_seconds
         self.threshold = threshold
+        self.verifier = verifier
+        self.verifier_threshold = verifier_threshold
         # Vectors from different models cannot be compared, so each model gets its own index.
         model = embedder.model_name.replace("/", "-")
         self.index_name = f"{namespace}:{model}"
@@ -62,14 +74,26 @@ class SemanticCache:
             logger.exception("Embedding failed, skipping the semantic cache")
             return None
 
-    def accepts(self, match: Match) -> bool:
-        return match.similarity >= self.threshold
+    async def decide(self, prompt: str, match: Match) -> Decision:
+        """May we reuse the answer of `match` for `prompt`?"""
+        # The cheap check first. Most questions stop here and never need the verifier.
+        if match.similarity < self.threshold:
+            return Decision(accepted=False, verification=None)
+        if self.verifier is None:
+            return Decision(accepted=True, verification=None)
+        try:
+            score = await self.verifier.same_meaning(normalize(prompt), match.prompt)
+        except Exception:
+            # Without a check we cannot trust the match, so we treat it as a miss.
+            logger.exception("Verification failed, not using the cached answer")
+            return Decision(accepted=False, verification=None)
+        return Decision(accepted=score >= self.verifier_threshold, verification=score)
 
     async def find_closest(self, vector: Vector, scope: str) -> Match | None:
         # Read it as: keep entries in this scope, then take the 1 nearest neighbour (KNN 1).
         query = (
             Query(f"(@scope:{{{scope}}})=>[KNN 1 @vector $vector AS distance]")
-            .return_fields("answer", "distance")
+            .return_fields("prompt", "answer", "distance")
             .dialect(2)
         )
         try:
@@ -89,12 +113,15 @@ class SemanticCache:
             return None
         document = result.docs[0]
         try:
+            prompt = document.prompt
             answer = CachedAnswer.model_validate_json(document.answer)
         except (AttributeError, ValidationError):
             # The entry expired during the search, or it is damaged.
             return None
         # Redis returns a distance: 0 means identical. Similarity is the opposite.
-        return Match(answer=answer, similarity=1 - float(document.distance))
+        return Match(
+            prompt=prompt, answer=answer, similarity=1 - float(document.distance)
+        )
 
     async def store(
         self, vector: Vector, scope: str, prompt: str, answer: CachedAnswer
