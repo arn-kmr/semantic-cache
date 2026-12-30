@@ -19,7 +19,7 @@ from app.embeddings.service import TextTooLong
 from app.gateway import Gateway
 from app.resilience import CircuitBreaker, SingleFlight
 from app.schemas import ChatRequest
-from tests.fakes import CountingProvider
+from tests.fakes import CountingProvider, redis_is_missing
 
 # Vectors of length 1. The dot product with [1, 0] is simply the first number.
 VECTORS = {
@@ -89,7 +89,7 @@ def run(check, **options):
             try:
                 await redis.ping()
             except (RedisError, OSError):
-                pytest.skip("Redis is not running: docker compose up -d --wait")
+                redis_is_missing()
             setup = Setup(redis, **options)
             try:
                 await check(setup)

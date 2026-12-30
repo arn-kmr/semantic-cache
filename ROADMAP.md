@@ -104,16 +104,7 @@ Hit rate alone is misleading: a cache that accepts everything has a high hit rat
 | 10 | Load test and comparison | Zipf traffic, ablation study | Table: no cache vs L1 vs L1+L2 vs L1+L2+L3 |
 | 11 | CI, README, demo page | Packaging and presentation | A stranger can run it with one command |
 
-## 6. How each patch works
-
-1. Concept explained in simple words, before any code.
-2. Code built in small pieces, with tests.
-3. You run it and see it work.
-4. `LEARNING.md` gets a new section: what was built, how it works, concepts,
-   design decisions and trade-offs, interview questions with answers.
-5. You answer 3 questions in your own words. Then git commit and next patch.
-
-## 7. Folder structure
+## 6. Folder structure
 
 ```
 semantic-cache/
@@ -130,14 +121,7 @@ semantic-cache/
   monitoring/        Prometheus and Grafana config
   docker-compose.yml
   ROADMAP.md         this file
-  LEARNING.md        notes and interview Q&A, one section per patch
 ```
-
-## 8. Resume bullet (fill in only with measured numbers)
-
-> Built a multi-tier semantic caching gateway for LLM APIs (FastAPI, Redis vector search,
-> cross-encoder verification) that cut LLM cost by __% and p95 latency by __% at a __% hit rate
-> on simulated traffic, and reduced false cache hits from __% to __%.
 
 ## Status
 
@@ -152,4 +136,4 @@ semantic-cache/
 - [x] Patch 8: single-flight, circuit breaker, deadline
 - [x] Patch 9: Prometheus and Grafana
 - [x] Patch 10: load test and comparison
-- [ ] Patch 11: CI, README and demo page
+- [x] Patch 11: CI, Docker image, README and demo page

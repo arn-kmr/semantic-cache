@@ -12,6 +12,7 @@ from redis.exceptions import RedisError
 
 from app.cache.exact import CachedAnswer, CacheUnavailable, ExactCache, make_key
 from app.config import get_settings
+from tests.fakes import redis_is_missing
 
 ANSWER = CachedAnswer(
     text="नमस्ते, a data store",
@@ -34,7 +35,7 @@ def with_redis(check, url=None):
                 try:
                     await redis.ping()
                 except (RedisError, OSError):
-                    pytest.skip("Redis is not running: docker compose up -d --wait")
+                    redis_is_missing()
             await check(redis)
         finally:
             await redis.aclose()

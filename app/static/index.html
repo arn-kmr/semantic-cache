@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic Cache Gateway</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='6' cy='8' r='5' fill='%23338ced'/><circle cx='10' cy='8' r='5' fill='%23e76624' fill-opacity='.8'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f6f6f4, #141518); --card: light-dark(#fff, #1d1f23);
+  --ink: light-dark(#1b1c1e, #ececec); --muted: light-dark(#5f6368, #a3a7ad);
+  --line: light-dark(#dfdfdb, #33363c);
+  /* The same colours as in the Grafana dashboard. */
+  --exact: #338ced; --semantic: #e76624; --shared: #00a888; --llm: #d28e05; --bad: #d64545;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 20px 64px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+section { margin-top: 28px; }
+form { display: flex; gap: 8px; }
+input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 11px 14px; }
+button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 2px solid var(--exact); outline-offset: 2px; }
+.primary { background: var(--ink); color: var(--page); border-color: var(--ink); font-weight: 600; }
+#key-row { margin-top: 8px; }
+#examples { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#examples button { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.headline { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 16px; flex-wrap: wrap; }
+.headline strong { font-size: 20px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; background: var(--c, var(--muted)); }
+#steps { list-style: none; margin: 16px 0 0; padding: 0; }
+#steps li { display: grid; grid-template-columns: 150px 1fr; gap: 0 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+#steps li.off { color: var(--muted); }
+#answer { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.totals b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--muted); }
+th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.num { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td:nth-child(2) { white-space: nowrap; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.row h2 { margin: 0; }
+[hidden] { display: none !important; }
+@media (max-width: 560px) {
+  .totals { grid-template-columns: repeat(2, 1fr); }
+  #steps li { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Semantic Cache Gateway</h1>
+  <p class="muted">Ask something, then ask it again in other words. If the meaning is the same, the saved answer is used and the LLM is not called.</p>
+
+  <section>
+    <form id="ask">
+      <input id="question" aria-label="Your question" placeholder="Your question" maxlength="8000" required autocomplete="off">
+      <button class="primary" id="send">Ask</button>
+    </form>
+    <div id="key-row" hidden>
+      <input id="key" type="password" aria-label="API key" placeholder="This server needs an API key" autocomplete="off">
+    </div>
+  </section>
+
+  <section>
+    <h2>Try these from top to bottom</h2>
+    <ul id="examples"></ul>
+  </section>
+
+  <section class="card" id="result" aria-live="polite" hidden>
+    <div class="headline"><strong><span class="dot" id="dot"></span><span id="status"></span></strong><span id="numbers" class="muted"></span></div>
+    <ol id="steps"></ol>
+    <div id="answer"></div>
+  </section>
+
+  <section id="session" hidden>
+    <div class="row"><h2>This session</h2><button id="clear">Clear the cache</button></div>
+    <div class="totals">
+      <div><b id="t-all">0</b><span class="muted">questions</span></div>
+      <div><b id="t-saved">0</b><span class="muted">LLM calls avoided</span></div>
+      <div><b id="t-cost">$0</b><span class="muted">estimated saving</span></div>
+      <div><b id="t-time">–</b><span class="muted">average time</span></div>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Question</th><th>Answered by</th><th class="num">Time</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table></div>
+  </section>
+
+  <section class="muted">
+    <p><span id="note"></span><a href="/docs">API documentation</a></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const EXAMPLES = [
+  ["How do I improve at drawing?", "New question: the LLM answers"],
+  ["How do I improve at drawing?", "Same text: exact hit"],
+  ["How can I improve my drawing?", "Other words: semantic hit"],
+  ["How do I convert USD to INR?", "New question"],
+  ["How do I convert INR to USD?", "Nearly the same text, but the opposite"],
+  ["Where is my order?", "Personal: never saved"],
+];
+const LABELS = {
+  exact_hit: ["Exact cache", "--exact"],
+  semantic_hit: ["Semantic cache", "--semantic"],
+  coalesced: ["Shared a running LLM call", "--shared"],
+  miss: ["LLM", "--llm"],
+  bypass: ["LLM, cache skipped", "--llm"],
+  unavailable: ["LLM, cache not reachable", "--llm"],
+};
+const REASONS = {
+  safety: "Someone may need help, so the answer must be fresh",
+  personal: "Personal question, so the answer must not be shared",
+  time_sensitive: "The answer would soon be out of date",
+  creative: "People expect something new each time",
+  client: "The app asked for a fresh answer",
+};
+const totals = { all: 0, saved: 0, cost: 0, time: 0 };
+const time = (ms) => (ms < 100 ? ms.toFixed(1) : Math.round(ms)) + " ms";
+const score = (x) => Math.round(x * 1000) / 10 + "%";
+
+function call(method, path, body) {
+  const headers = { "Content-Type": "application/json" };
+  // The key stays in this field. It is never saved in the browser.
+  if ($("key").value) headers["X-API-Key"] = $("key").value;
+  return fetch(path, { method, headers, body: body && JSON.stringify(body) });
+}
+
+// What happened at each layer. The third value says whether the layer was reached.
+function steps(d) {
+  const skip = "Not needed";
+  if (d.cache_status === "bypass") return [
+    ["Cache policy", REASONS[d.bypass_reason] || d.bypass_reason, true],
+    ["LLM", "Called, answer not saved", true]];
+  const policy = ["Cache policy", "This question may use the cache", true];
+  if (d.cache_status === "exact_hit") return [policy,
+    ["1. Exact text", "Found", true], ["2. Similar meaning", skip, false],
+    ["3. Verifier", skip, false], ["LLM", skip, false]];
+  if (d.cache_status === "unavailable") return [policy,
+    ["Cache", "Redis is not reachable, so we continue without it", true], ["LLM", "Called", true]];
+  if (d.cache_status === "coalesced") return [policy,
+    ["1. Exact text", "Not found", true],
+    ["LLM", "Somebody asked the same at this moment, so both share one call", true]];
+  const hit = d.cache_status === "semantic_hit";
+  const checked = d.verification !== null;
+  let similar = "Nothing similar is stored";
+  if (d.similarity !== null)
+    similar = `Closest stored question: ${score(d.similarity)} similar` + (hit || checked ? "" : ", not enough");
+  let verifier = skip;
+  if (checked) verifier = `${score(d.verification)} sure that both mean the same: ` + (hit ? "accepted" : "rejected");
+  else if (hit) verifier = "Switched off";
+  return [policy, ["1. Exact text", "Not found", true], ["2. Similar meaning", similar, true],
+    ["3. Verifier", verifier, checked], ["LLM", hit ? skip : "Called, answer saved", !hit]];
+}
+
+function show(title, colour, numbers, list, answer) {
+  $("result").hidden = false;
+  $("status").textContent = title;
+  $("dot").style.setProperty("--c", `var(${colour})`);
+  $("numbers").textContent = numbers;
+  $("steps").replaceChildren(...list.map(([name, text, active]) => {
+    const item = document.createElement("li");
+    if (!active) item.className = "off";
+    // textContent and never innerHTML: an answer must not be able to run code here.
+    for (const value of [name, text]) item.appendChild(document.createElement("span")).textContent = value;
+    return item;
+  }));
+  $("answer").textContent = answer;
+}
+
+function remember(question, d) {
+  const [label, colour] = LABELS[d.cache_status];
+  totals.all += 1;
+  totals.saved += d.saved_usd > 0 ? 1 : 0;
+  totals.cost += d.saved_usd;
+  totals.time += d.latency_ms;
+  $("t-all").textContent = totals.all;
+  $("t-saved").textContent = totals.saved;
+  $("t-cost").textContent = "$" + totals.cost.toFixed(6);
+  $("t-time").textContent = time(totals.time / totals.all);
+  const row = document.createElement("tr");
+  for (const text of [question, label, time(d.latency_ms)]) row.insertCell().textContent = text;
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  dot.style.setProperty("--c", `var(${colour})`);
+  row.cells[1].prepend(dot);
+  row.cells[2].className = "num";
+  $("history").prepend(row);
+  $("session").hidden = false;
+  $("note").textContent = d.provider === "mock"
+    ? "The LLM is simulated here: it waits 0.8 seconds and repeats your question. The cache is real. " : "";
+}
+
+async function problem(response) {
+  if (response.status === 401) { $("key-row").hidden = false; $("key").focus(); return "Please enter a valid API key."; }
+  const body = await response.json().catch(() => ({}));
+  return typeof body.detail === "string" ? body.detail : `The server answered with error ${response.status}.`;
+}
+
+function busy(on) { document.querySelectorAll("button").forEach((b) => (b.disabled = on)); }
+
+async function ask(question) {
+  $("question").value = question;
+  busy(true);
+  try {
+    const response = await call("POST", "/v1/chat", { prompt: question });
+    if (!response.ok) return show("No answer", "--bad", "", [], await problem(response));
+    const d = await response.json();
+    const money = d.saved_usd > 0 ? `saved $${d.saved_usd.toFixed(6)}` : `cost $${d.cost_usd.toFixed(6)}`;
+    show("Answered by: " + LABELS[d.cache_status][0], LABELS[d.cache_status][1],
+      `${time(d.latency_ms)}, ${money}`, steps(d), d.answer);
+    remember(question, d);
+  } catch {
+    show("No answer", "--bad", "", [], "The server is not reachable.");
+  } finally { busy(false); }
+}
+
+$("ask").addEventListener("submit", (event) => { event.preventDefault(); ask($("question").value); });
+$("clear").addEventListener("click", async () => {
+  busy(true);
+  try {
+    const response = await call("DELETE", "/v1/cache");
+    if (response.ok) show("Cache cleared", "--shared", "", [], "All saved answers are forgotten. The next question goes to the LLM.");
+    else show("Not cleared", "--bad", "", [], await problem(response));
+  } catch {
+    show("Not cleared", "--bad", "", [], "The server is not reachable.");
+  } finally { busy(false); }
+});
+$("examples").append(...EXAMPLES.map(([question, hint]) => {
+  const item = document.createElement("li"), button = document.createElement("button");
+  button.appendChild(document.createElement("span")).textContent = question;
+  const note = button.appendChild(document.createElement("span"));
+  note.className = "muted"; note.textContent = hint;
+  button.addEventListener("click", () => ask(question));
+  item.append(button);
+  return item;
+}));
+</script>
+</body>
+</html>

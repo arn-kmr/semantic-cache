@@ -1,5 +1,8 @@
 """Stand-ins that let tests run without Docker or a paid LLM."""
 
+import os
+
+import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.providers.base import LLMResult
@@ -39,6 +42,14 @@ class FakeRedis:
         self._record("set")
         self.data[key] = value
         self.ttls[key] = px / 1000
+
+
+def redis_is_missing() -> None:
+    """Skip on a laptop. In CI, a skipped test would hide a problem, so fail there."""
+    message = "Redis is not running: docker compose up -d --wait"
+    if os.environ.get("CI"):
+        pytest.fail(message)
+    pytest.skip(message)
 
 
 class CountingProvider:

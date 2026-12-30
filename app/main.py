@@ -5,9 +5,11 @@ import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
@@ -36,6 +38,7 @@ from app.schemas import (
 
 logger = logging.getLogger("uvicorn.error")
 settings = get_settings()
+DEMO_PAGE = Path(__file__).parent / "static" / "index.html"
 
 
 async def load_embedder() -> Embedder | None:
@@ -67,6 +70,10 @@ async def load_verifier() -> Verifier | None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Code before `yield` runs at startup, code after it at shutdown."""
+    if settings.llm_provider != "mock" and not settings.api_keys:
+        logger.warning(
+            "API_KEYS is empty: everybody who reaches this server can spend money"
+        )
     app.state.provider = create_provider(settings)
     app.state.embedder = await load_embedder()
     app.state.verifier = await load_verifier()
@@ -172,6 +179,12 @@ def get_gateway(
     )
 
 
+@app.get("/", include_in_schema=False)
+async def demo_page() -> FileResponse:
+    """A small page to try the cache in the browser."""
+    return FileResponse(DEMO_PAGE)
+
+
 @app.get("/health")
 async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
     """Report whether the API and Redis are working.
@@ -190,7 +203,9 @@ async def health(redis: Annotated[Redis, Depends(get_redis)]) -> HealthResponse:
 
 @app.get("/metrics", include_in_schema=False)
 async def metrics(request: Request) -> Response:
-    """Numbers for Prometheus. Keep this page private when you deploy."""
+    """Numbers for Prometheus. On a public server, set METRICS_ENABLED=false."""
+    if not settings.metrics_enabled:
+        raise HTTPException(status_code=404)
     REDIS_PAUSED.set(request.app.state.breaker.open_until is not None)
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

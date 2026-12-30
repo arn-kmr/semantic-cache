@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The jobs may only read the code. Nothing here needs more.
+permissions:
+  contents: read
+
+# A new push makes the running check of the same branch useless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s
+          --health-retries 15
+    steps:
+      # Pinned to a commit: a tag could be moved to other code later.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ hashFiles('app/config.py', 'app/cache/verifier.py') }}
+      - run: uv sync --locked --all-groups
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same command as in the README, so we know that it works for a stranger.
+      - run: docker compose --profile app up -d --build --wait
+      - name: The second question must come from the cache
+        run: |
+          ask() {
+            curl -sf http://127.0.0.1:8000/v1/chat -H "Content-Type: application/json" \
+              -d "{\"prompt\": \"$1\"}" | tee /dev/stderr | grep -q "\"cache_status\":\"$2\""
+          }
+          ask "How do I improve at drawing?" miss
+          ask "How do I improve at drawing?" exact_hit
+          ask "How can I improve my drawing?" semantic_hit
+      - if: failure()
+        run: docker compose --profile app logs app

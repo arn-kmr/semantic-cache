@@ -14,6 +14,24 @@ services:
       timeout: 3s
       retries: 5
 
+  # Only started with: docker compose --profile app up -d --build --wait
+  # While developing, run the API with uvicorn instead, so that it reloads after changes.
+  app:
+    build: .
+    profiles: ["app"]
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    environment:
+      # Inside Docker, the other container is reached by its name.
+      REDIS_URL: redis://redis:6379/0
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      API_KEYS: ${API_KEYS:-}
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
+    depends_on:
+      redis:
+        condition: service_healthy
+
   # Only started with: docker compose --profile monitoring up -d --wait
   prometheus:
     image: prom/prometheus:v3.17.0

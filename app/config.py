@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # Empty means development mode: no key needed, and everybody is the tenant "default".
     api_keys: dict[str, SecretStr] = {}
 
+    # /metrics shows business numbers and has no password. Switch it off on a public server.
+    metrics_enabled: bool = True
+
     # The free mock is the default, so nobody spends money by accident.
     llm_provider: Literal["mock", "claude"] = "mock"
     mock_latency_seconds: float = 0.8
